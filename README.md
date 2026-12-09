@@ -37,19 +37,19 @@
 
 **Windows (PowerShell):**
 ```powershell
-git clone https://github.com/linyongbao/banana3-25d-parallax.git "$env:USERPROFILE\.gemini\config\skills\banana3-25d-parallax"
+git clone https://github.com/maobao-ai/banana3-25d-parallax.git "$env:USERPROFILE\.gemini\config\skills\banana3-25d-parallax"
 pip install -r "$env:USERPROFILE\.gemini\config\skills\banana3-25d-parallax\requirements.txt"
 ```
 
 **macOS / Linux:**
 ```bash
-git clone https://github.com/linyongbao/banana3-25d-parallax.git ~/.gemini/config/skills/banana3-25d-parallax
+git clone https://github.com/maobao-ai/banana3-25d-parallax.git ~/.gemini/config/skills/banana3-25d-parallax
 pip install -r ~/.gemini/config/skills/banana3-25d-parallax/requirements.txt
 ```
 
 ### 方式 2：单项目工作区安装
 ```bash
-git clone https://github.com/linyongbao/banana3-25d-parallax.git .agents/skills/banana3-25d-parallax
+git clone https://github.com/maobao-ai/banana3-25d-parallax.git .agents/skills/banana3-25d-parallax
 ```
 
 ---
