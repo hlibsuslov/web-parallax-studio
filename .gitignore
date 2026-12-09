@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+*.pyo
+.DS_Store
+Thumbs.db
+25d-tasks/
+output/
+*.mp4
+*.log
