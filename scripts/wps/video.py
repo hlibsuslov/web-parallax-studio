@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -21,6 +22,8 @@ try:
 except ImportError:  # optional: only the MP4 output needs it
     cv2 = None
 from PIL import Image, ImageDraw
+
+from .util import ref_file
 
 
 def rotation_matrix_xy(yaw_rad: float, pitch_rad: float) -> np.ndarray:
@@ -157,14 +160,51 @@ PRESET = {"width": 1920, "fps": 60, "duration": 8.0, "focal_length": 1400.0, "ba
           "fx": {"type": "none"}}
 
 
+X264_PRESETS = {"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"}
+OUTPUT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.mp4$")
+
+
+def check_config(cfg: dict, task_dir: Path) -> dict:
+    """scene_config.json lives in the task folder and may have been edited by anyone who can write there:
+    bound every size and keep every path inside the task (layers in layers/, the MP4 in output/)."""
+    def num(key: str, default, lo, hi, cast=float):
+        try:
+            v = cast(cfg.get(key, default))
+        except (TypeError, ValueError):
+            raise SystemExit(f"scene_config.json: {key} must be a number") from None
+        if not lo <= v <= hi:
+            raise SystemExit(f"scene_config.json: {key} must be within {lo}..{hi}")
+        return v
+
+    out = dict(cfg)
+    out["width"], out["height"] = num("width", 1080, 64, 3840, int), num("height", 1920, 64, 3840, int)
+    out["fps"], out["duration"] = num("fps", 60, 1, 60, int), num("duration", 8.0, 0.5, 30.0)
+    out["crf"] = num("crf", 16, 0, 51, int)
+    if str(cfg.get("preset", "medium")) not in X264_PRESETS:
+        raise SystemExit(f"scene_config.json: preset must be one of {sorted(X264_PRESETS)}")
+    fx = cfg.get("fx") or {}
+    if not isinstance(fx, dict) or not 0 <= int(fx.get("count", 30)) <= 500:
+        raise SystemExit("scene_config.json: fx.count must be within 0..500")
+    name = str(cfg.get("output_name", "parallax_25d_60fps.mp4"))
+    if not OUTPUT_NAME.match(name):
+        raise SystemExit("scene_config.json: output_name must be a plain file name ending in .mp4")
+    layers = cfg.get("layers")
+    if not isinstance(layers, list) or not 1 <= len(layers) <= 8:
+        raise SystemExit("scene_config.json: layers must list 1..8 entries")
+    for item in layers:
+        ref_file(task_dir / "layers", str(item.get("file", "")))  # inside layers/, a real file, not a symlink
+    return out
+
+
 def config_from_plan(task_dir: Path) -> dict:
     """A medium-depth camera over the scene's own layers, at the source's aspect ratio."""
-    from .plan import kind_of
+    from .plan import kind_of, validate
     from .util import read_json
 
     plan = read_json(task_dir / "plan.json")
     if kind_of(plan) != "scene":
         raise SystemExit("video renders the layers of a scene; this task is not a scene")
+    validate(plan, task_dir)  # ids and name become file names
     missing = [l["id"] for l in plan["layers"] if not (task_dir / "layers" / f"{l['id']}.png").is_file()]
     if missing:
         raise SystemExit(f"layers missing: {', '.join(missing)}; finish generation first")
@@ -173,7 +213,8 @@ def config_from_plan(task_dir: Path) -> dict:
     height = round(PRESET["width"] * h / w / 2) * 2
     layers = [{"file": f"{l['id']}.png", "z": l["z"], **({"blur_sigma": 1.0} if i == 0 else {})}
               for i, l in enumerate(plan["layers"])]
-    return {**PRESET, "height": height, "output_name": f"{plan.get('name', 'scene')}.mp4", "layers": layers}
+    return {**PRESET, "height": height, "output_name": f"{plan['name']}.mp4" if plan.get("name") else "scene.mp4",
+            "layers": layers}
 
 
 def _require_tools() -> None:
@@ -192,8 +233,8 @@ def render_task(task_dir: Path) -> dict:
 
 def render_from_config(cfg_path: Path) -> dict:
     _require_tools()
-    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     task_dir = cfg_path.parent
+    cfg = check_config(json.loads(cfg_path.read_text(encoding="utf-8")), task_dir)
     layers_dir = task_dir / "layers"
     qa_dir = task_dir / "qa"
     out_dir = task_dir / "output"
@@ -223,9 +264,7 @@ def render_from_config(cfg_path: Path) -> dict:
     # Load layers in painter's order (back to front)
     loaded_layers = []
     for item in cfg["layers"]:
-        p = Path(item["file"])
-        if not p.is_absolute():
-            p = layers_dir / p
+        p = ref_file(layers_dir, str(item["file"]))
         im = Image.open(p).convert("RGBA").resize((W, H), Image.LANCZOS)
         arr = np.asarray(im, dtype=np.float32) / 255.0
         blur = float(item.get("blur_sigma", 0.0))

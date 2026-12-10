@@ -100,6 +100,7 @@ class ScenePipeline(unittest.TestCase):
 
     def test_video_config_comes_from_the_scene_layers(self):
         from wps import video
+        from wps.util import UnsafeInput
         plan.build(self.task)
         with self.assertRaises(SystemExit):
             video.config_from_plan(self.task)  # no layers yet
@@ -110,6 +111,14 @@ class ScenePipeline(unittest.TestCase):
         self.assertEqual([l["z"] for l in cfg["layers"]], [2400, 1600, 1000, 620])
         self.assertEqual((cfg["width"], cfg["height"]), (1920, 1200), "the source's aspect ratio")
         self.assertEqual(cfg["fx"], {"type": "none"}, "no added effects by default")
+        video.check_config(cfg, self.task)
+        bad = [{"output_name": "../../authorized_keys.mp4"}, {"output_name": "C:/x/y.mp4"},
+               {"layers": [{"file": str((self.task / "original_clean.png").resolve())}]},
+               {"layers": [{"file": "../original_clean.png"}]}, {"width": 100000}, {"duration": 1e6},
+               {"preset": "-i /etc/passwd"}, {"fx": {"count": 10 ** 7}}]
+        for change in bad:
+            with self.assertRaises((SystemExit, UnsafeInput), msg=str(change)):
+                video.check_config({**cfg, **change}, self.task)
 
     def test_checkerboard_is_rejected(self):
         plan.build(self.task)
