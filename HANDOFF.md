@@ -26,7 +26,9 @@ Work log for agents picking the project up. Newest entry first.
   `~/deploy/registry/web-parallax-studio-site.yml`, `web-parallax-studio-site-autodeploy.timer`).
 
 **Next**
-- Codex `-Cyber` review of the branch, then PR to `main`.
+- PR #1 (https://github.com/hlibsuslov/web-parallax-studio/pull/1) awaits review/merge by the owner.
+- The Codex `-Cyber` review could not run (its sandbox refused read commands); re-run it once Codex works.
+  A Claude security audit ran instead: one Important issue (unchecked `scene_config.json` paths) fixed.
 - Known gaps: faint plate traces under moved lanterns; contact shadows can leave with the plate; reflections
   of free elements stay on the surface layer.
 
