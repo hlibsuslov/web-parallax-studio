@@ -13,7 +13,7 @@
 ## Features
 
 * **Adaptive Depth Layering (3–6 Layers)**: Inspects the scene's depth planes and VFX edge cases (outer borders, watermarks, ground reflections, static rain streaks, foreground occlusion order) before choosing the optimal layer count dynamically.
-* **Parallel Native RGBA Extraction**: Invokes Antigravity's built-in `Nano Banana 3` (`image-generator`) in parallel to output true 4-channel transparent PNG layers directly — no green-screen chroma keying — while automatically inpainting occluded backgrounds.
+* **Rate-Limited Batched RGBA Extraction (Max 3 Concurrent)**: Invokes Antigravity's built-in `Nano Banana 3` (`image-generator`) in sequential batches capped at **3 concurrent calls** (waiting for each batch to finish before starting the next) to prevent rate-limit / anti-abuse throttling — directly outputting true 4-channel transparent PNGs with auto-inpainted backgrounds and zero green-screen keying.
 * **Automatic Prompt Archiving**: Saves `prompts.md` and `prompts.json` for every task (both single-request web prompts and per-layer prompts) so you can seamlessly split or replace individual layers manually if quota limits hit.
 * **60fps True Perspective 3D Renderer**: Built-in `OpenCV` + `FFmpeg` camera projection renderer with custom Z-depth planes, per-layer micro-motion (floating, swaying, slow vortex rotation), and subtle 3D atmospheric FX (fireflies, stardust, rain) — every pixel stays locked to your original artwork with zero redrawing or face drift.
 * **Timestamped Task Workspaces**: Automatically creates an isolated `YYYYMMDD_HHMMSS` folder per run for source images, prompts, QA sheets, and final MP4 output.
@@ -66,7 +66,7 @@ Use banana3-25d-parallax to turn this image into a 2.5D parallax video
 The agent runs the full pipeline automatically:
 1. Creates `./25d-tasks/YYYYMMDD_HHMMSS/` and auto-crops solid outer borders;
 2. Plans depth layers and saves `prompts.md` / `prompts.json`;
-3. Calls Nano Banana 3 in parallel to extract native RGBA PNG layers;
+3. Calls Nano Banana 3 in batches of up to 3 concurrent requests (queuing remaining layers to avoid rate limits) to extract native RGBA PNG layers;
 4. Verifies alpha channels and builds a composite QA sheet (`qa/qa_layers_composite.png`);
 5. Writes `scene_config.json` and renders `output/parallax_25d_60fps.mp4` plus a 4-frame QA sheet.
 

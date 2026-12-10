@@ -14,7 +14,7 @@
 ## 核心功能
 
 * **智能动态分层（3~6 层）**：先分析画面的物理景深与避坑点（外边框、水印、地面倒影、静态雨丝、前景缺口顺序），按画面结构动态决定最优层数，不硬凑层数。
-* **并行直出原生真透明 PNG**：并行调用 Antigravity 内置 `Nano Banana 3`（`image-generator`），无需绿幕抠图，直接输出 4 通道原生 RGBA PNG，自动补全前景移走后被遮挡的背景。
+* **分批并发直出原生真透明 PNG（最多 3 路防风控）**：按**最多 3 路并发**分批调用 Antigravity 内置 `Nano Banana 3`（`image-generator`），前批完成后再启下一批，避免高并发触发限流风控；无需绿幕抠图，直接输出 4 通道原生 RGBA PNG 并自动补全被遮挡背景。
 * **强制留存提示词**：每次任务自动生成 `prompts.md` 与 `prompts.json`（含网页端一键拆层 + 逐层单拆提示词），配额受限时可直接去网页端补齐无缝续跑。
 * **60fps 真实透视投影渲染**：内置基于 `OpenCV` + `FFmpeg` 的 3D 摄像机投影渲染器，支持自定义 Z 轴景深、独立微动（悬浮/摇曳/旋涡缓转）与 3D 氛围特效（萤火、星尘、飘雨），像素 100% 锁定原画不崩坏。
 * **独立时间戳目录管理**：每个任务自动按 `YYYYMMDD_HHMMSS` 建独立目录，素材、提示词、QA 验收图与成片清晰归档。
@@ -67,7 +67,7 @@ git clone https://github.com/maobao-ai/banana3-25d-parallax.git .agents/skills/b
 Agent 会自动执行完整流水线：
 1. 自动创建 `./25d-tasks/YYYYMMDD_HHMMSS/` 并裁去纯色外灰边；
 2. 分析最佳景深分层方案并写入 `prompts.md` / `prompts.json`；
-3. 并行调用 Nano Banana 3 拆出所有原生透明 RGBA 图层；
+3. 分批调用 Nano Banana 3（每次最多 3 路并发，其余排队等待）拆出所有原生透明 RGBA 图层；
 4. 自动校验 Alpha 通道并生成回叠对比图 `qa/qa_layers_composite.png`；
 5. 生成 `scene_config.json` 并渲染 `output/parallax_25d_60fps.mp4` + 关键帧验收图。
 

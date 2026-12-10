@@ -2,14 +2,16 @@
 name: banana3-25d-parallax
 description: >-
   End-to-end 2.5D parallax video production workflow from a single flat image
-  using Antigravity's built-in Nano Banana 3 (`image-generator`) in parallel.
-  Creates an isolated `YYYYMMDD_HHMMSS` working directory per task, dynamically
-  analyzes visual depth planes (3-6 layers) and VFX pitfalls, saves full layer
-  prompts (`prompts.md` and `prompts.json`), splits layers in parallel as native
-  4-channel RGBA PNGs, verifies alignment/alpha channels, and renders a 60fps
-  true-perspective 2.5D MP4 video with custom micro-motion and atmospheric FX.
-  Use whenever the user sends an image and asks to analyze how to split layers,
-  decompose with Nano Banana 3, or turn one flat image into a 2.5D parallax video.
+  using Antigravity's built-in Nano Banana 3 (`image-generator`) with
+  rate-limit-safe batched concurrency (max 3 concurrent calls). Creates an
+  isolated `YYYYMMDD_HHMMSS` working directory per task, dynamically analyzes
+  visual depth planes (3-6 layers) and VFX pitfalls, saves full layer prompts
+  (`prompts.md` and `prompts.json`), splits layers in batches of up to 3 as
+  native 4-channel RGBA PNGs, verifies alignment/alpha channels, and renders a
+  60fps true-perspective 2.5D MP4 video with custom micro-motion and atmospheric
+  FX. Use whenever the user sends an image and asks to analyze how to split
+  layers, decompose with Nano Banana 3, or turn one flat image into a 2.5D
+  parallax video.
 ---
 
 # Banana 3 → 2.5D Parallax Video Skill
@@ -64,15 +66,21 @@ Read [prompting-and-depth-guide.md](./references/prompting-and-depth-guide.md) w
    - `prompts.md`: Clear depth breakdown table + copy-paste-ready **One-Shot Multi-Layer Web Prompt** + **Per-Layer Individual Prompts** (so the user can reuse or run them on Gemini Web / AI Studio anytime).
    - `prompts.json`: Structured list of layers with `id`, `name`, `role`, `z`, `prompt`.
 
-### Step 3 — Parallel Layer Extraction with Nano Banana 3
+### Step 3 — Rate-Limited Parallel Layer Extraction with Nano Banana 3 (Max 3 Concurrent)
 Antigravity's built-in `image-generator` (`gemini-nano-banana-3`) outputs **1 file per call**, and automatically writes a **true 4-channel RGBA `.png`** whenever transparency is produced.
 
-Launch **one `invoke_subagent` (`TypeName: "image-generator"`) per layer IN PARALLEL** in a single turn:
+**STRICT CONCURRENCY CAP — MAX 3 CONCURRENT CALLS:**
+- **NEVER run more than 3 `invoke_subagent` (`TypeName: "image-generator"`) calls simultaneously**, to avoid triggering API rate limits or risk-control throttling.
+- Split all planned layers into sequential batches of **at most 3 layers**, and **wait for the current batch to finish completely** before launching the next batch:
+  - 3 layers → Batch 1: `L1, L2, L3`
+  - 4 layers → Batch 1: `L1, L2, L3` → *(wait for all 3 to complete)* → Batch 2: `L4`
+  - 5 layers → Batch 1: `L1, L2, L3` → *(wait for all 3 to complete)* → Batch 2: `L4, L5`
+  - 6 layers → Batch 1: `L1, L2, L3` → *(wait for all 3 to complete)* → Batch 2: `L4, L5, L6`
 - Pass `clean_image` as the reference image and the exact `aspect_ratio` reported by `init_task.py`.
 - **CRITICAL RULE — NEVER mention green screen (`#00FF00`) or solid-color fallback in the prompt!** Request strictly:
   `Output a PNG with a 100% true transparent alpha background (no solid color fill, no white background, no black background, no checkerboard pattern).`
 - Enforce pixel-locked alignment: `Preserve exact original framing, perspective, lighting, brushwork, and exact pixel coordinates—do not crop, zoom, pan, add borders, or shift any element.`
-- **Quota / Capacity Handling**: If any subagent returns `HTTP 429 RESOURCE_EXHAUSTED` or `HTTP 503 UNAVAILABLE`, do **not** retry in a loop. Save whatever layers succeeded into `layers/`, report the exact quota status clearly, and point the user to `<task_dir>/prompts.md` and `<task_dir>/layers/` so they can split remaining layers on the web and drop them into `layers/` to resume seamlessly.
+- **Quota / Capacity Handling (Fail-Fast)**: If any subagent returns `HTTP 429 RESOURCE_EXHAUSTED` or `HTTP 503 UNAVAILABLE`, **immediately stop launching remaining batches** and do **not** retry in a loop. Save whatever layers succeeded into `layers/`, report the exact quota status clearly, and point the user to `<task_dir>/prompts.md` and `<task_dir>/layers/` so they can split remaining layers on the web and drop them into `layers/` to resume seamlessly.
 
 ### Step 4 — Collect, Verify Alpha Channels & Visual QA
 Once all layers are available, copy them into `<task_dir>/layers/` (`L1.png`, `L2.png`, ...) and run [verify_layers.py](./scripts/verify_layers.py):
