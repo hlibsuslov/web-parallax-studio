@@ -1,55 +1,56 @@
 ---
 name: web-parallax-studio
 description: >-
-  Generates web-ready depth assets with Nano Banana 3 and ships them into a frontend project:
-  parallax hero scenes split into pixel-aligned RGBA layers, floating 3D-look elements, turntable
-  objects that turn with the pointer, depth-map photos, exported as responsive AVIF/WebP or traced
-  SVG, plus a dependency-free <parallax-scene> runtime driven by pointer, scroll and device tilt.
-  Matches the project's existing design (tokens, palette, fonts, imagery) and picks the image route
-  the user has: Antigravity, Gemini API, OpenRouter, Vertex, Codex or a manual hand-off. Use when someone wants
-  parallax, 2.5D, layered or mouse-reactive visuals, 3D-style decorative elements or illustrations
-  for a site, to split an image into depth layers, or a 2.5D parallax video from one image.
+  Turns a single image or a visual brief into a spatially coherent, multilayered 2.5D composition for the
+  web, powered by Nano Banana 3: an opaque reconstructed plate plus pixel-registered RGBA depth planes and a
+  depth map, checked, optimised to AVIF/WebP and wired into the page with a dependency-free
+  <parallax-scene> runtime that moves the planes at different rates with the pointer, scroll or device
+  tilt. Picks layered, hybrid or depth-map rendering from the scene's real structure and matches the
+  project's design. Use for parallax heroes, layered section backgrounds, scroll-driven scenes, interactive
+  editorial illustrations, product compositions with depth, layered feature cards, or to split an existing
+  image into depth layers. Every image comes from Nano Banana 3; the agent never generates images itself.
 ---
 
 # Web Parallax Studio
 
-Turn a brief or an image into depth assets a frontend can ship: layers, cut-outs, views or a depth
-map, optimised and wired into the page with the bundled runtime. Every image goes through one
-**route** (the generator), every scene through a **plan** the agent writes, and every result through
-**QA** before it reaches the project.
+Turn an image or a brief into real depth planes that move against each other on a web page. The agent
+plans, prompts, checks and integrates; **every image is made by Nano Banana 3** through one access route.
+Never generate an image with your own image tool or any other model, and never fall back to one: if no
+route works, hand the user `prompts.md` for AI Studio instead.
 
-`<SKILL>` below is the folder holding this file. Run scripts with the project's Python 3.10+
-(`py -3` on Windows). Every command prints one JSON object; read it before the next step.
+`<SKILL>` below is the folder holding this file. Run scripts with the project's Python 3.10+ (`py -3` on
+Windows). Every command prints one JSON object; read it before the next step (`ok: false` carries `error`).
 First run in a session: `pip install -r <SKILL>/requirements.txt` if `doctor` reports missing modules.
 
-## 1. Pick the route
+## 1. Decide whether depth helps, and pick the route
+
+Depth earns its place in a hero, a product moment, a scroll story or one illustration with real distance
+in it. A diagram, a dense grid, flat art or copy that must stay still is better static: say so and stop.
 
 ```bash
 python <SKILL>/scripts/wps.py doctor
 ```
 
-- `ask_user` not null: ask the user exactly that question and wait. It is their call when a free
-  plan route (Antigravity) competes with a paid API, or when no route is configured.
+- `ask_user` not null: ask exactly that and wait. It covers a free plan route against a paid API, a route
+  whose model the scripts cannot see (the user must confirm it is Nano Banana 3), and no route at all.
 - `ask_user` null: use `recommended`.
-- Keys stay in the environment. Ask the user to set `GEMINI_API_KEY` or `OPENROUTER_API_KEY`
-  themselves; never ask them to paste a key into the chat, and never print one.
+- Keys stay in the environment: ask the user to set `GEMINI_API_KEY` or `OPENROUTER_API_KEY` themselves;
+  never ask for a key in the chat and never print one.
 
-Routes, their limits and how each one is driven: [references/providers.md](references/providers.md).
-Done when: one route is chosen and, if the user was asked, they answered.
+Routes and their limits: [references/providers.md](references/providers.md).
+Done when: depth is justified, and one route is chosen (confirmed by the user if `doctor` asked).
 
-## 2. Decide what to make
+## 2. Fix the slot and the inputs
 
 | Kind | Use for | Result |
 |---|---|---|
-| `scene` | Hero or section backdrop with real depth; from the user's image or a brief | Plate + 1-6 RGBA layers + depth map; export picks `layers`, `hybrid` or `depth` from the scene's structure |
-| `elements` | Floating objects, 3D-look icons, stickers, decorative props, product cut-outs | Trimmed cut-outs (SVG when flat), optional placed overlay scene |
-| `turntable` | A product or mascot that turns as the pointer moves | 5-9 views at set yaw angles, `frames` mode |
-| `depth-photo` | A photo that must stay untouched, with a subtle 3D shift | Depth map + photo, WebGL `depth` mode |
-| video | A 2.5D MP4 for social or a hero fallback | See [references/video.md](references/video.md) |
+| `scene` | heroes, section backgrounds, scroll stories, editorial illustrations, product scenes; from the user's image or a brief | plate + 1-6 RGBA planes + depth map; export picks `layers`, `hybrid` or `depth` |
+| `elements` | separate objects on depth planes: props around a headline, a product with things in front and behind, layered cards | placed cut-outs at set depths (SVG when flat) |
+| `depth-photo` | a photo or continuous surface that must stay untouched | image + depth map, `depth` mode |
 
-Pin down with the user only what you cannot infer: where it sits (full-bleed hero, card, section),
-what drives motion (pointer, scroll, tilt), and whether headline text overlays it.
-Done when: kind, kebab-case `name`, placement and inputs are fixed.
+Pin down only what you cannot infer: where it sits, what drives motion (pointer, scroll, tilt), and what
+HTML content sits over it. Video is a secondary output of a finished scene ([references/video.md](references/video.md)).
+Done when: kind, kebab-case `name`, slot and inputs are fixed.
 
 ## 3. Read the project's design
 
@@ -58,68 +59,57 @@ python <SKILL>/scripts/wps.py init --name <name> [--image <user image>] --base-d
 python <SKILL>/scripts/wps.py analyze --project . --task <task_dir>
 ```
 
-`analyze` writes `design_context.json` (framework, Tailwind/shadcn, palette with light/dark hexes,
-fonts, radius, motion libraries, asset folders), `refs/palette.png` and up to four existing
-illustrations as `refs/style_*.png`. Open every file in `design_docs` and look at the style refs.
-Then write the style block of the plan as
-[references/design-analysis.md](references/design-analysis.md) describes.
-Outside a web project, skip `analyze` and take the style from the user.
-Done when: `style.brief` names medium, rendering, lighting, mood and palette hexes, and every
-chosen ref is one you looked at.
+`analyze` writes `design_context.json` (framework, palette, fonts, motion libraries, asset folders),
+`refs/palette.png` and up to four existing illustrations as `refs/style_*.png`. Open every design doc and
+look at the refs, then write the style block ([references/design-analysis.md](references/design-analysis.md)).
+Outside a web project skip `analyze` and take the style from the user.
+Done when: `style.brief` names medium, rendering, lighting, mood and palette hexes, and you looked at every ref you use.
 
-## 4. Plan
+## 4. Look, then plan the planes
 
-Write `<task_dir>/plan.json` ([references/plan-schema.md](references/plan-schema.md)), then:
+Write `<task_dir>/plan.json` ([references/plan-schema.md](references/plan-schema.md)) and run
+`python <SKILL>/scripts/wps.py plan --task <task_dir>`.
 
-```bash
-python <SKILL>/scripts/wps.py plan --task <task_dir>
-```
+- **From a brief:** write the brief far to near and leave `layers` out. `plan` + `run` make only the
+  source image and answer `next`: open `original_clean.png`, then plan the planes it really has.
+- **From an image** (or once the source exists): look at it and name its structure first, things in air,
+  continuous ground with free elements, or one continuous surface; then one layer per real plane (three to
+  five typical, fewer for simple images, never padded), far to near with `z`, `focus_z` on the subject,
+  `safe_area` around it, and what the plate must inpaint. Rules: [references/prompting.md](references/prompting.md).
 
-The plan is where quality is decided; [references/prompting.md](references/prompting.md) holds
-the depth rules. In short: one layer per real depth plane (3-6, never padded), ordered far to near
-with `z`; name what each layer holds and what the plate must inpaint; `image_size` 4K for full-bleed
-heroes, 2K for sections, cards and elements; `depth: true` for scenes. Decide what is one continuous
-surface (ground, cliff, floor, a room) and what floats free (birds, clouds, props): continuous surfaces
-cannot be cut into flat cards without seams, so they render through the depth map. Code appends the invariant
-prompt text (pixel lock, true alpha, completion of hidden parts), so write content, not boilerplate.
-Done when: `plan` returns the job list and `prompts.md` exists.
+Code appends the invariant prompt text (pixel lock, native alpha, completion of hidden parts, shadows with
+their casters); write content, not boilerplate.
+Done when: `plan` returns the decomposition jobs and `prompts.md` exists.
 
-## 5. Generate
+## 5. Generate with Nano Banana 3
 
-- Scripted routes (`gemini`, `vertex`, `openrouter`, `codex`, `agy`):
+- Scripted routes (`gemini`, `openrouter`, `vertex`, `agy`):
   `python <SKILL>/scripts/wps.py run --task <task_dir> --provider <route>`. `agy` also needs
-  `--allow-agent-cli`, given only once the user accepted that route (it runs an unsandboxed agent).
-  A scene decomposes in one call; if the layer count comes back wrong, `run` falls back to one call
-  per layer by itself.
-- `antigravity-host`: you are inside Antigravity. For each pending job in `jobs.json` (scenes: the
-  `per-layer` route), ask the built-in image generator with the job's `prompt`, its `refs` attached
-  and its `aspect_ratio`, at most 3 calls at a time, and save each result to the job's `outputs`
-  path. Then run `collect`.
-- `manual`: hand the user `<task_dir>/prompts.md`; it says what to attach and where to save. When
-  they are back, run `collect`.
+  `--allow-agent-cli`, given only after the user accepted that route and confirmed its model. A scene
+  decomposes in one call; a wrong layer count falls back to one call per layer by itself.
+- `antigravity-host` (you are inside Antigravity, user confirmed the model): for each pending job in
+  `jobs.json` (scenes: the `per-layer` jobs) ask the image generator with the job's `prompt`, its `refs`
+  attached and its `aspect_ratio`, at most 3 at a time; save each result to the job's `outputs` path; then
+  `python <SKILL>/scripts/wps.py collect --task <task_dir> --route antigravity-host`.
+- `manual`: hand the user `<task_dir>/prompts.md` (AI Studio, `gemini-nano-banana-3`); when they are back,
+  `collect --task <task_dir> --route manual`.
 
-```bash
-python <SKILL>/scripts/wps.py collect --task <task_dir>
-```
-
-`collect` and `run` normalise every file (PNG, RGBA, canvas size), key out a flat background when a
-generator ignored transparency, and reject a painted checkerboard.
-On a quota or capacity error, stop: keep what succeeded, tell the user which jobs remain and that
-`prompts.md` lets them finish on the web.
-Done when: the command returns `"ok": true`.
+On a quota or credit error, stop: keep what succeeded, report the remaining jobs and `prompts.md`.
+Run one task at a time per route.
+Done when: the command returns `"ok": true` (and you followed its `next`, if any).
 
 ## 6. QA
 
 ```bash
 python <SKILL>/scripts/wps.py verify --task <task_dir>
+python <SKILL>/scripts/wps.py stabilize --task <task_dir>   # then verify again
 ```
 
-Open the `qa_sheet` image and look at it: missing parts, halos, elements on the wrong layer, a plate
-still showing a removed subject. For scenes, `drift_mae` measures how far each layer strayed from
-the original; the plate always drifts a little because the model repaints it whole, so run
-`stabilize` (copies the original back wherever no layer covers it), then `verify` again. Regenerate a
-layer that stays misaligned (`run --task <task_dir> --provider <route> --only layer-L3 --force`), at most
-two rounds, then report what remains.
+Open the `qa_sheet` and look: a missing or merged plane, a halo, a broken thin part, the plate still showing
+a removed subject or its shadow. Read `warnings` (an opaque layer that was keyed out is a recovery: check its
+edges). `stabilize` locks visible surfaces to the source and leaves a plate alone where the model rightly
+removed shadows. Regenerate a layer that stays wrong (`run ... --only layer-L3 --force`), at most two rounds,
+then report what remains. Do not add planes just to get more movement.
 Done when: `verify` returns `"ok": true` and you looked at the sheet yourself.
 
 ## 7. Export and integrate
@@ -129,41 +119,32 @@ python <SKILL>/scripts/wps.py export --task <task_dir> \
   --dest <public_dir>/parallax/<name> --runtime-dest <suggested_runtime_dir> [--react]
 ```
 
-Use `profile.public_dir` and `profile.suggested_runtime_dir` from `design_context.json`; add
-`--react` for React/Next. Export trims every layer to its content box, bleeds edge colour into
-transparent pixels (no halos), writes AVIF + WebP at responsive widths, a poster with a blurred
-placeholder for the first paint, a depth map, and SVG where a flat element traces faithfully
-([references/asset-formats.md](references/asset-formats.md)).
-The export measures which layers touch each other or the bottom edge (one connected surface) and which
-float free, and picks the renderer: `layers` when everything floats, `hybrid` (connected surface through
-the depth map, free layers as cards above it) for landscapes and interiors, `depth` when nothing floats.
-Read its `why`; override per layer with `"detached": true|false` in the plan when it misjudges.
-Export also writes `<task_dir>/web/INTEGRATION.md`: code for the project's framework with real URLs,
-the poster as a server-rendered child (the LCP image) and, for element sets, the `Floating` pattern.
-Choose the pattern for the slot and wire it in the way the project builds components:
-[references/web-integration.md](references/web-integration.md). Keep headlines and buttons as HTML
-over the scene, never baked into images.
-Done when: the component is in the page and the export's `total_kb` is reported.
+Export trims planes, bleeds edges (no halos), writes AVIF + WebP at responsive widths, a poster with a
+blurred placeholder, the depth map, and picks the renderer from measured structure: `layers` when
+everything floats, `hybrid` when part of the scene is one connected surface, `depth` when all of it is. Read
+`why`, `roles` and `warnings` (seams in layers mode); override a layer with `"detached": true|false` in the
+plan only when `why` is wrong. `<task_dir>/web/INTEGRATION.md` holds code for the project's framework with
+real URLs. Wire it in the way the project builds components
+([references/web-integration.md](references/web-integration.md)): headlines, buttons and navigation stay HTML
+above the scene, the above-the-fold scene gets `priority` and its poster child, others `loading="lazy"`.
+Done when: the component is in the page and `total_kb` is reported.
 
 ## 8. See it working
 
-Run `preview --task <task_dir>` and serve the printed folder, or open the project's dev server.
-In a browser tool: wait for `parallax-ready`, screenshot with the pointer at the far left and far
-right, at 360 px width, and with reduced motion emulated; read the console.
-Done when: the two pointer screenshots differ by depth (near layers move most), no layer edge or
-empty strip shows at any position, reduced motion holds still, and the console has no errors.
+Run `preview --task <task_dir>` and serve the printed folder, or open the project's dev server. In a browser
+tool: wait for `parallax-ready`, screenshot with the pointer at opposite corners, at 360 px width and with
+reduced motion emulated; read the console.
+Done when: near planes visibly move more than far ones, the subject holds still, no blank strip, seam, edge
+or duplicated subject shows at any position, reduced motion holds still, and the console is clean.
 
 ## Gotchas
 
-- The plate must stay opaque: transparency on a decomposition makes layer 0 transparent too. The
-  scripts never send it; keep it out of hand-written prompts as well.
-- Ask Nano Banana for true alpha. A green-screen or solid fallback colour in the prompt makes it
-  paint that colour instead. Only the Codex route asks for a magenta key, by design.
-- A layer missing from the sheet usually means two depth planes were merged in one description;
-  split it in the plan rather than retrying the same prompt.
-- Strength above 0.05 tears thin foreground layers apart; 0.02-0.04 reads as depth, not motion.
-- iOS asks permission for tilt from a tap. The runtime asks on a tap on the scene; a scene behind
-  content needs a small control calling `requestTiltPermission()` (see `INTEGRATION.md`).
-- The above-the-fold scene gets `priority` and its poster child; everything else `loading="lazy"`.
-- Idle float stops 5 s after the last interaction (WCAG 2.2.2); `idle="loop"` needs a visible pause
-  control calling `pause()`.
+- The plate stays opaque: transparency on a decomposition would make layer 0 transparent too.
+- Ask for native alpha only. A chroma-key or solid fallback colour in the prompt makes the model paint it.
+- A plane missing from the sheet usually means two depth planes were merged in one `describe`; split it.
+- Strength 0.02-0.04 reads as depth; above 0.05 thin foreground planes tear. Keep idle `motion` small and
+  only on living things; no whole-card rotation.
+- iOS asks permission for tilt from a tap; a scene behind content needs a small control calling
+  `requestTiltPermission()` (see `INTEGRATION.md`).
+- Old `turntable` plans and `frames` scenes are no longer supported: see "Migrating from turntable" in
+  [references/plan-schema.md](references/plan-schema.md).
