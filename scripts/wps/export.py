@@ -119,7 +119,7 @@ def export_scene(task_dir: Path, plan: dict, out: Path, depth_source: str) -> di
     mode, why = structure.recommend_mode(roles, has_model)
 
     # Layers mode: every layer as a card, extended under nearer layers so shifts reveal no seams.
-    filled = structure.occlusion_fill(layers)
+    filled = structure.occlusion_fill(layers, roles)
     seams = structure.seam_check(filled, layers, zs, focus_z, roles)
     warnings = []
     if mode == "layers" and seams["seam_pct"] > SEAM_PCT_MAX:

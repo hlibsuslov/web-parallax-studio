@@ -67,6 +67,15 @@ class Structure(unittest.TestCase):
         self.assertEqual(structure.seam_check(filled, [PLATE, far, near], zs, 900, roles, strength=0.05)["seam_pct"], 0.0,
                          "occlusion fill extends the far plane under the near one")
 
+    def test_occlusion_fill_leaves_floating_layers_alone(self):
+        island = rgba(lambda d: d.rectangle([100, 60, 220, 160], fill=(60, 50, 40, 255)))
+        cloud = rgba(lambda d: d.ellipse([150, 120, 320, 240], fill=(250, 245, 240, 255)))
+        meta = [META[0], META[2], META[3]]
+        roles = structure.classify([PLATE, island, cloud], meta)
+        roles = [{**r, "attached": False} for r in roles]
+        filled = structure.occlusion_fill([PLATE, island, cloud], roles)
+        np.testing.assert_array_equal(filled[1], island, "no smeared extension under the cloud")
+
     def test_occlusion_fill_hides_extension_at_rest(self):
         far = rgba(lambda d: d.rectangle([100, 100, 220, 180], fill=(200, 0, 0, 255)))
         near = rgba(lambda d: d.rectangle([200, 120, 300, 200], fill=(0, 0, 200, 255)))

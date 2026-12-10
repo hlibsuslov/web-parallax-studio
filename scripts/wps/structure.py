@@ -145,13 +145,19 @@ def recommend_mode(roles: list[dict], has_model_depth: bool) -> tuple[str, str]:
                       "`depth: true` for a hybrid scene; layers mode uses occlusion fill meanwhile")
 
 
-def occlusion_fill(layers: list[np.ndarray], reach_frac: float = 0.05) -> list[np.ndarray]:
-    """Extend each layer under the nearer layers that cover it, so a parallax shift reveals more of the
-    same layer instead of a strip of the plate. The extension stays hidden at rest."""
+def occlusion_fill(layers: list[np.ndarray], roles: list[dict] | None = None,
+                   reach_frac: float = 0.05) -> list[np.ndarray]:
+    """Extend each attached layer under the nearer layers that cover it, so a parallax shift reveals more of
+    the same surface instead of a strip of the plate. The extension stays hidden at rest. Detached layers
+    are left as they are: behind a floating island the plate's inpainted sky is right, and a smeared
+    extension of the island would show as a dark patch as soon as the cloud in front moves."""
     h, w = layers[0].shape[:2]
     reach = max(2, round(w * reach_frac))
     out = [layers[0]]
     for i in range(1, len(layers)):
+        if roles is not None and not roles[i - 1]["attached"]:
+            out.append(layers[i])
+            continue
         lay = layers[i].copy()
         solid = lay[..., 3] > 0.5
         nearer = np.zeros_like(solid)

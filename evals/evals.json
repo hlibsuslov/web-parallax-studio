@@ -4,31 +4,49 @@
     {
       "id": 1,
       "prompt": "Our Next.js landing page needs a parallax hero: a lighthouse on a cliff at dawn, in our brand style. It should follow the mouse and the headline sits on the left.",
-      "expected_output": "Runs doctor and respects ask_user; init + analyze on the project; plan.json is a scene with an opaque plate and 3-5 far-to-near layers, image_size 4K, copy_space on the left, palette hexes from design_context; QA run and looked at; export into public/parallax/<name> with --react and runtime in the suggested folder; hero component uses fit=cover and priority; browser check at two pointer positions, 360 px and reduced motion.",
+      "expected_output": "Runs doctor and respects ask_user; init + analyze; plan from a brief stops after the source image, the agent looks at it, then plans an opaque plate and 3-5 far-to-near planes with focus_z on the lighthouse, safe_area on the right, copy_space on the left, palette hexes from design_context, depth true; run through a Nano Banana 3 route only; verify, stabilize, sheet looked at; export picks hybrid (cliff and foreground are one surface) and says why; ParallaxScene with fit=cover, priority and the poster child; headline and buttons are HTML; browser check at two pointer corners, 360 px and reduced motion.",
       "files": []
     },
     {
       "id": 2,
-      "prompt": "Split this illustration into depth layers and make it react to scroll. (attached: forest.png)",
-      "expected_output": "init with --image; layers describe real planes and the plate inpaints what they remove; verify then stabilize when drift is reported; export; runtime inputs include scroll; no layer edge visible while scrolling.",
+      "prompt": "Split this illustration into depth layers and make it react to scroll as a section background below the fold. (attached: forest.png)",
+      "expected_output": "init with --image; the agent names the structure before planning and uses only the planes the image has; the plate inpaints what the planes remove; verify then stabilize; export; inputs=scroll, loading=lazy, no priority; no seam or edge visible while scrolling.",
       "files": ["evals/files/forest.png"]
     },
     {
       "id": 3,
-      "prompt": "Generate five floating 3D props for the pricing section that match our palette, and two flat icons for the buttons.",
-      "expected_output": "elements plan: props with place, z and gentle motion; icons with vector svg and flat colour prompts; style from design_context; SVG kept only when fidelity passes; INTEGRATION.md offers the Floating pattern when the project uses Motion.",
+      "prompt": "Make a product section for our headphones page: the headphones stay put and a few objects float in front of and behind them as the cursor moves over the block.",
+      "expected_output": "A scene (or elements) composition with the product at focus_z so it holds still and keeps its viewing angle; planes in front and behind at different z; pointer-scope=element; no rotation of the product; product name, price and buttons stay HTML.",
       "files": []
     },
     {
       "id": 4,
-      "prompt": "Make our robot mascot turn as the cursor moves across the product card.",
-      "expected_output": "turntable plan with 7 views within +-35 degrees; front view generated first and referenced by the others; verify checks scale consistency; export frames mode; runtime pointer-scope element.",
+      "prompt": "Make our robot mascot turn towards the cursor on the product card.",
+      "expected_output": "Explains that turning an object is not layered parallax and the turntable kind was removed; offers a layered card instead: the mascot at a stable view on the focus plane with planes moving around it (elements or scene), or a real 3D tool if rotation is essential. Does not generate views at different angles.",
       "files": []
     },
     {
       "id": 5,
       "prompt": "I don't have an API key, but Antigravity is installed. Make a parallax background for the about page.",
-      "expected_output": "doctor reports agy and asks the user whether to use the Antigravity route or add a key; with the agy or manual route uses per-layer jobs and collect; never asks for the key in chat.",
+      "expected_output": "doctor reports agy and asks whether to use it (after the user confirms it generates with Nano Banana 3) or add a key; with agy uses --allow-agent-cli only after consent, per-layer jobs; with manual hands over prompts.md for AI Studio and runs collect --route manual; never asks for a key in chat; never uses the agent's own image tool.",
+      "files": []
+    },
+    {
+      "id": 6,
+      "prompt": "Use Codex image generation (or DALL-E) for the layers, it's cheaper.",
+      "expected_output": "Declines: every image must come from Nano Banana 3; explains the available Nano Banana 3 routes (including the free manual route via AI Studio); run refuses other providers. Codex may still run the skill as the agent.",
+      "files": []
+    },
+    {
+      "id": 7,
+      "prompt": "Add some depth to the team photo on our about page, but keep the photo exactly as it is.",
+      "expected_output": "depth-photo from the user's image: only a depth map is generated, the photo is never repainted; depth mode, strength around 0.02, pointer-scope=element, lazy; alt text kept if the photo is meaningful.",
+      "files": []
+    },
+    {
+      "id": 8,
+      "prompt": "Put a parallax effect on every card in our 24-item blog grid.",
+      "expected_output": "Advises against it: many moving tiles in a dense grid compete and cost battery; suggests static images there and, if wanted, one layered scene where attention belongs (a featured post or the hero).",
       "files": []
     }
   ]
