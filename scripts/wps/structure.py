@@ -14,17 +14,49 @@ from . import imaging
 
 CONTACT_ATTACHED = 0.05  # share of a layer's outline touching another layer
 BOTTOM_ATTACHED = 0.15   # share of the frame's bottom edge a layer covers (it is ground)
+DEPTH_STEP_DETACH = 0.25  # depth jump (0..1) across every shared border that marks a free-floating layer
+MIN_BORDER_PX = 24       # shorter shared borders are too small to judge
 
 
 def outline(mask: np.ndarray) -> np.ndarray:
     return mask & imaging.dilate(~mask, 1)
 
 
-def classify(layers: list[np.ndarray], plan_layers: list[dict]) -> list[dict]:
-    """Per transparent layer: contact with other layers, ground contact, attached or detached."""
+def _depth_step(visible: list[np.ndarray], i: int, depth: np.ndarray, ring: int) -> float | None:
+    """Smallest depth jump between layer i's visible surface and any other transparent layer's visible
+    surface along the border they share in the flat image. A connected surface (cliff into grass) is
+    continuous there; a detached object (a bird in front of the cliff) jumps."""
+    best = None
+    for j in range(1, len(visible)):
+        if j == i:
+            continue
+        border = visible[i] & imaging.dilate(visible[j], 1)
+        if border.sum() < MIN_BORDER_PX:
+            continue
+        band = imaging.dilate(border, ring)
+        here, there = visible[i] & band, visible[j] & band
+        if here.sum() < MIN_BORDER_PX or there.sum() < MIN_BORDER_PX:
+            continue
+        step = abs(float(np.median(depth[here])) - float(np.median(depth[there])))
+        best = step if best is None else min(best, step)
+    return best
+
+
+def classify(layers: list[np.ndarray], plan_layers: list[dict], depth: np.ndarray | None = None) -> list[dict]:
+    """Per transparent layer: attached (part of one connected surface) or detached (separated by air).
+
+    Outline contact decides first: layers that touch belong to one surface. That misreads a free object
+    painted in front of a surface (a bird over the cliff): completed hidden parts make the two touch. With a
+    depth map, a clear depth jump across every border the layer shares with others marks it as floating.
+    Moderate jumps stay attached: a real cliff and its foreground grass differ in depth too (0.13 in a
+    verified scene), yet moving them apart opens a seam. A layer that covers the bottom edge is ground.
+    `detached` in the plan overrides the measurement."""
+    from .verify import topmost_regions
+
     h, w = layers[0].shape[:2]
     reach = max(2, round(w * 0.006))
     solids = [lay[..., 3] > 0.5 for lay in layers]
+    visible = topmost_regions(layers) if depth is not None else None
     out = []
     for i in range(1, len(layers)):
         meta = plan_layers[i]
@@ -33,15 +65,63 @@ def classify(layers: list[np.ndarray], plan_layers: list[dict]) -> list[dict]:
         for j in range(1, len(layers)):
             if j != i:
                 others |= solids[j]
-        near_others = imaging.dilate(others, reach)
-        contact = float((edge & near_others).sum() / max(edge.sum(), 1))
+        contact = float((edge & imaging.dilate(others, reach)).sum() / max(edge.sum(), 1))
         ground = float(solids[i][-2:].any(axis=0).mean())
-        attached = contact >= CONTACT_ATTACHED or ground >= BOTTOM_ATTACHED
+        step = _depth_step(visible, i, depth, reach) if visible is not None else None
+        attached, basis = contact >= CONTACT_ATTACHED or ground >= BOTTOM_ATTACHED, "outline"
+        if attached and ground < BOTTOM_ATTACHED and step is not None and step > DEPTH_STEP_DETACH:
+            attached, basis = False, "depth"
         if "detached" in meta:
-            attached = not meta["detached"]
+            attached, basis = not meta["detached"], "plan"
         out.append({"id": meta["id"], "contact": round(contact, 3), "ground": round(ground, 3),
-                    "attached": bool(attached), "override": "detached" in meta})
+                    "depth_step": None if step is None else round(step, 3), "attached": bool(attached),
+                    "basis": basis, "override": "detached" in meta})
     return out
+
+
+def _shift(mask: np.ndarray, dx: int, dy: int) -> np.ndarray:
+    out = np.zeros_like(mask)
+    h, w = mask.shape
+    ys, yd = (slice(0, h - dy), slice(dy, h)) if dy >= 0 else (slice(-dy, h), slice(0, h + dy))
+    xs, xd = (slice(0, w - dx), slice(dx, w)) if dx >= 0 else (slice(-dx, w), slice(0, w + dx))
+    out[yd, xd] = mask[ys, xs]
+    return out
+
+
+def seam_check(filled: list[np.ndarray], layers: list[np.ndarray], zs: list[float], focus_z: float,
+               roles: list[dict], strength: float = 0.03) -> dict:
+    """Layers mode only: move every plane as the runtime does at the four extreme pointer positions and
+    measure how much of the inside of the connected surface opens up (the plate showing through between
+    two attached layers). Edges of the surface against the sky legitimately reveal what is behind them,
+    so only pixels deeper inside the surface, and inside the frame, than the largest shift count."""
+    h, w = layers[0].shape[:2]
+    attached = [i for i, r in enumerate(roles, start=1) if r["attached"]]
+    if len(attached) < 2:
+        return {"strength": strength, "seam_pct": 0.0, "note": "fewer than two attached layers: nothing to tear"}
+    shifts = {i: ((focus_z / zs[i] - 1) * strength * w, 0.7 * (focus_z / zs[i] - 1) * strength * h) for i in attached}
+    reach = int(np.ceil(max(max(abs(dx), abs(dy)) for dx, dy in shifts.values()))) + 2
+    surface = np.zeros((h, w), bool)
+    for i in attached:
+        surface |= layers[i][..., 3] > 0.5
+    # Close hairline cracks along soft borders (grass, foliage): they would hide exactly the seam zone.
+    crack = max(2, round(w * 0.003))
+    surface = ~imaging.dilate(~imaging.dilate(surface, crack), crack)
+    inside = ~imaging.dilate(~surface, reach)
+    # The frame edges are the runtime's job (it scales edge-touching planes to cover the shift).
+    inside[:reach], inside[-reach:], inside[:, :reach], inside[:, -reach:] = False, False, False, False
+    if inside.sum() < 100:
+        return {"strength": strength, "seam_pct": 0.0, "note": "connected surface too thin to measure"}
+    def covered(sx: int, sy: int) -> np.ndarray:
+        out = np.zeros((h, w), bool)
+        for i in attached:
+            dx, dy = shifts[i]
+            out |= _shift(filled[i][..., 3] > 0.5, round(sx * dx), round(sy * dy))
+        return out
+
+    at_rest = inside & covered(0, 0)
+    worst = max(float((at_rest & ~covered(sx, sy)).sum() / at_rest.sum())
+                for sx, sy in ((1, 1), (1, -1), (-1, 1), (-1, -1)))
+    return {"strength": strength, "seam_pct": round(worst * 100, 3), "max_shift_px": reach - 2}
 
 
 def recommend_mode(roles: list[dict], has_model_depth: bool) -> tuple[str, str]:

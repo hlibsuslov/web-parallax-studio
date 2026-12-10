@@ -49,12 +49,12 @@ def normalize(job: dict, img: Image.Image, task_dir: Path, out_rel: str) -> dict
         if key is None:
             return {"ok": False, "error": "expected transparency but got an opaque image with no flat background"}
         arr = imaging.key_out(arr[..., :3], key)
-        notes.append(f"recovered: no native alpha, keyed out flat background "
+        notes.append(f"recovered {out_rel}: no native alpha, keyed out flat background "
                      f"{np.round(key * 255).astype(int).tolist()}; check its edges in verify")
     if job["kind"] in ("decompose", "layer", "depth") and (size := canvas_size(task_dir)):
         src_ratio, got_ratio = size[0] / size[1], arr.shape[1] / arr.shape[0]
         if abs(src_ratio - got_ratio) / src_ratio > 0.01:
-            notes.append(f"aspect drift {got_ratio:.3f} vs {src_ratio:.3f}: check alignment in verify")
+            notes.append(f"aspect drift {out_rel}: {got_ratio:.3f} vs {src_ratio:.3f}; check alignment in verify")
         arr = imaging.resize_to(arr, size)
     if job["kind"] == "depth":
         grey = arr[..., :3].mean(axis=2, keepdims=True)

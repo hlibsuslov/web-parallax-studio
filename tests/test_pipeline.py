@@ -39,6 +39,8 @@ class ScenePipeline(unittest.TestCase):
         self.assertEqual(Image.open(self.task / "layers" / "L4.png").size, (960, 600))
 
         before = verify.report(self.task)
+        self.assertTrue(any("recovered layers/L3.png" in w for w in before["warnings"]),
+                        "a keyed background is reported as a recovery, not passed silently")
         drift_before = before["layers"][0]["drift_mae"]
         self.assertTrue(Path(before["qa_sheet"]).is_file())
         verify.stabilize(self.task)

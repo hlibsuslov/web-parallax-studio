@@ -36,6 +36,37 @@ class Structure(unittest.TestCase):
         forced = structure.classify([PLATE, BIRD, CLIFF], [META[0], {**META[1], "detached": False}, META[2]])
         self.assertTrue(forced[0]["attached"] and forced[0]["override"])
 
+    def test_depth_jump_detaches_an_object_painted_over_a_surface(self):
+        # The cliff is completed under the bird, so their outlines touch: outline contact alone says attached.
+        bird = rgba(lambda d: d.ellipse([280, 100, 320, 125], fill=(255, 255, 255, 255)))
+        meta = META[:4]
+        layers = [PLATE, CLIFF, bird, GROUND]
+        self.assertTrue(structure.classify(layers, meta)[1]["attached"])
+        depth = np.full((H, W), 0.1, np.float32)
+        depth[CLIFF[..., 3] > 0.5] = 0.6
+        depth[GROUND[..., 3] > 0.5] = 0.68
+        depth[bird[..., 3] > 0.5] = 0.15  # models often read small flying things as sky
+        roles = structure.classify(layers, meta, depth)
+        self.assertEqual([(r["attached"], r["basis"]) for r in roles], [(True, "outline"), (False, "depth"), (True, "outline")])
+        self.assertGreater(roles[1]["depth_step"], structure.DEPTH_STEP_DETACH)
+        self.assertEqual(structure.recommend_mode(roles, True)[0], "hybrid")
+
+    def test_seams_open_where_a_surface_is_cut_without_completion(self):
+        far = rgba(lambda d: d.rectangle([0, 80, 400, 170], fill=(120, 100, 70, 255)))  # ends where the near one starts
+        near = rgba(lambda d: d.rectangle([0, 170, 400, 240], fill=(40, 60, 30, 255)))
+        completed = rgba(lambda d: d.rectangle([0, 80, 400, 230], fill=(120, 100, 70, 255)))
+        meta = [META[0], META[2], META[3]]
+        roles = structure.classify([PLATE, far, near], meta)
+        self.assertTrue(all(r["attached"] for r in roles))
+        zs = [m["z"] for m in meta]
+        cut = structure.seam_check([PLATE, far, near], [PLATE, far, near], zs, 900, roles, strength=0.05)
+        whole = structure.seam_check([PLATE, completed, near], [PLATE, completed, near], zs, 900, roles, strength=0.05)
+        self.assertGreater(cut["seam_pct"], 1.0)
+        self.assertEqual(whole["seam_pct"], 0.0)
+        filled = structure.occlusion_fill([PLATE, far, near])
+        self.assertEqual(structure.seam_check(filled, [PLATE, far, near], zs, 900, roles, strength=0.05)["seam_pct"], 0.0,
+                         "occlusion fill extends the far plane under the near one")
+
     def test_occlusion_fill_hides_extension_at_rest(self):
         far = rgba(lambda d: d.rectangle([100, 100, 220, 180], fill=(200, 0, 0, 255)))
         near = rgba(lambda d: d.rectangle([200, 120, 300, 200], fill=(0, 0, 200, 255)))
@@ -53,7 +84,7 @@ class Structure(unittest.TestCase):
                 Image.fromarray((lay * 255).astype(np.uint8), "RGBA").save(t / "layers" / f"{m['id']}.png")
             depth = np.full((H, W), 40, np.uint8)
             depth[CLIFF[..., 3] > 0.5] = 160
-            depth[GROUND[..., 3] > 0.5] = 230
+            depth[GROUND[..., 3] > 0.5] = 190  # the ground meets the cliff base at about the cliff's depth
             Image.fromarray(depth, "L").save(t / "depth" / "depth_model.png")
             (t / "plan.json").write_text(json.dumps({"kind": "scene", "name": "hy", "source": "x", "layers": [
                 {**m, "describe": m["id"]} for m in META]}))
