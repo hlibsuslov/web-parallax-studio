@@ -127,8 +127,8 @@ def validate(plan: dict, task_dir: Path) -> None:
         raise PlanError("focus_z must be > 0")
     if not SAFE_ID.match(str(plan.get("name", "scene"))):
         raise PlanError("name must be kebab-case: letters, digits, '-' or '_' (it becomes a folder name)")
-    if kind == "depth-photo" and not plan.get("source"):
-        raise PlanError("kind 'depth-photo' needs a source image")
+    if kind == "depth-photo" and not plan.get("source") and not plan.get("brief"):
+        raise PlanError("kind 'depth-photo' needs a source image or a brief to generate one")
     root = task_dir.resolve()
     for ref in _style_refs(plan):
         path = (task_dir / ref).resolve()
@@ -182,10 +182,13 @@ def _base_job(plan: dict, **kw) -> dict:
 
 def scene_image_job(plan: dict) -> dict:
     copy_space = plan.get("copy_space")
+    composition = ("Compose it with a clear recession from the near foreground to the far background, one continuous "
+                   "space, nothing important touching the frame edges." if plan["kind"] == "depth-photo" else
+                   "Compose it for a 2.5D parallax web hero: clear, separated depth bands (distant background, "
+                   "midground, main subject, near foreground framing), nothing important touching the frame edges.")
     prompt = " ".join(filter(None, [
         plan["brief"],
-        "Compose it for a 2.5D parallax web hero: clear, separated depth bands (distant background, "
-        "midground, main subject, near foreground framing), nothing important touching the frame edges.",
+        composition,
         f"Leave calm negative space {copy_space} for headline text." if copy_space else "",
         style_block(plan), NO_TEXT,
     ]))
@@ -279,8 +282,10 @@ def build(task_dir: Path) -> dict:
         jobs = scene_jobs(plan, has_source)
     elif kind == "elements":
         jobs = element_jobs(plan)
-    else:
+    elif has_source:
         jobs = [depth_job(plan, [])]
+    else:  # a depth photo from a brief: the image first, then its depth map
+        jobs = [scene_image_job(plan), depth_job(plan, ["source"])]
     write_json(task_dir / "jobs.json", {"kind": kind, "jobs": jobs})
     (task_dir / "prompts.md").write_text(render_prompts_md(plan, jobs), encoding="utf-8")
     return {"jobs": [{"id": j["id"], "kind": j["kind"], "route": j.get("route"), "outputs": j["outputs"]} for j in jobs],
