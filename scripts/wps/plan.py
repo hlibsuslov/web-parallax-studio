@@ -11,7 +11,10 @@ from pathlib import Path
 
 from PIL import Image
 
+from .providers import GEMINI_MODEL, MODEL_NAME
 from .util import ASPECT_RATIOS, IMAGE_SIZES, nearest_aspect_ratio, read_json, write_json
+
+MODEL_KEYS = {"model", "provider", "generator", "image_model"}
 
 PIXEL_LOCK = ("Keep the exact original canvas, framing, perspective, lighting, rendering style and pixel "
               "positions. Do not crop, zoom, pan, re-center, rescale, add borders, or shift any element.")
@@ -63,6 +66,10 @@ def _style_refs(plan: dict) -> list[str]:
 
 
 def validate(plan: dict, task_dir: Path) -> None:
+    chosen = sorted(MODEL_KEYS & set(plan))
+    if chosen:
+        raise PlanError(f"{', '.join(chosen)}: the image model is fixed to {MODEL_NAME}; pick an access route with "
+                        "`run --provider` or `collect --route`, not a model")
     kind = plan.get("kind")
     if kind not in KINDS:
         raise PlanError(f"kind must be one of {KINDS}")
@@ -255,13 +262,15 @@ def build(task_dir: Path) -> dict:
 
 def render_prompts_md(plan: dict, jobs: list[dict]) -> str:
     out = [f"# Prompts: {plan.get('name', plan['kind'])}", "",
-           "Copy-paste ready for Antigravity, the Gemini app or AI Studio. Attach the listed reference files, "
-           "save each result under the listed output path, then run `wps.py collect`.", ""]
+           f"Every image must come from **{MODEL_NAME}** (`{GEMINI_MODEL}`) and nothing else. In AI Studio select "
+           f"`{GEMINI_MODEL}`; in Antigravity or the Gemini app use them only when they show that {MODEL_NAME} "
+           "answers. Attach the listed reference files, save each result under the listed output path, then run "
+           "`wps.py collect --route manual` (or `--route antigravity-host`).", ""]
     if plan["kind"] == "scene":
         out += ["| Layer | Role | z | Content |", "|---|---|---|---|"]
         out += [f"| {l['id']} | {l.get('role', 'layer')} | {l['z']} | {l['describe']} |" for l in plan["layers"]]
-        out += ["", "Route **api** (one call, Gemini API / Vertex) or route **per-layer** (one call per layer, "
-                "Antigravity / web). Run one route, not both.", ""]
+        out += ["", "Either the **api** job (one call returns every layer) or the **per-layer** jobs (one call per "
+                "layer, same image attached each time). Run one of the two, not both.", ""]
     for j in jobs:
         out += [f"## {j['id']} ({j['kind']}{', route ' + j['route'] if j.get('route') else ''})", "",
                 f"- Attach: {', '.join(j['refs']) or 'nothing'}",

@@ -1,5 +1,7 @@
-"""Which host agent runs this skill, which image routes exist, which tools are missing.
+"""Which agent runs this skill, which Nano Banana 3 routes exist, which tools are missing.
 
+The agent (Claude Code, Codex, Antigravity, ...) plans, prompts, runs scripts and integrates; it never
+generates images. Every image comes from Nano Banana 3 through one of the routes below.
 Prints names of environment variables only, never their values.
 """
 
@@ -8,9 +10,11 @@ from __future__ import annotations
 import importlib.util
 import os
 import shutil
-import subprocess
 
-from .providers import cli_agents, gemini
+from .providers import GEMINI_MODEL, MODEL_CHECK, MODEL_NAME, OPENROUTER_MODEL, agy, gemini
+
+FULL = ["image", "decompose", "layer", "element", "depth"]
+PER_CALL = ["image", "layer", "element", "depth"]
 
 
 def detect_host() -> str:
@@ -26,65 +30,82 @@ def detect_host() -> str:
     return "unknown"
 
 
-def _codex_logged_in(exe: str) -> bool:
-    try:
-        return subprocess.run([exe, "login", "status"], capture_output=True, timeout=20).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+def _gcloud() -> str | None:
+    return shutil.which("gcloud") or shutil.which("gcloud.cmd")
+
+
+def route_problem(route: str) -> str | None:
+    """Why a scripted route cannot run here, or None when it is set up."""
+    if route == "gemini":
+        return None if gemini.api_key() else "no GEMINI_API_KEY (or GOOGLE_API_KEY) in the environment"
+    if route == "openrouter":
+        return None if os.environ.get("OPENROUTER_API_KEY") else "no OPENROUTER_API_KEY in the environment"
+    if route == "vertex":
+        if not os.environ.get("GOOGLE_CLOUD_PROJECT"):
+            return "GOOGLE_CLOUD_PROJECT is not set"
+        return None if _gcloud() else "gcloud CLI not found"
+    if route == "agy":
+        return None if agy.find_agy() else "Antigravity CLI `agy` not found"
+    return f"unknown route {route}"
 
 
 def providers(host: str) -> list[dict]:
     key_var = next((v for v in gemini.KEY_VARS if os.environ.get(v)), None)
-    gcloud = shutil.which("gcloud") or shutil.which("gcloud.cmd")
-    agy = cli_agents.find_agy()
-    codex = cli_agents.find_codex()
-    full = ["image", "decompose", "layer", "element", "depth", "upscale", "svg"]
+
+    def route(id_: str, available: bool, how: str, can: list[str], cost: str, notes: str) -> dict:
+        model_id = OPENROUTER_MODEL if id_ == "openrouter" else GEMINI_MODEL
+        return {"id": id_, "available": available, "how": how, "model": f"{MODEL_NAME} ({model_id})",
+                "model_check": MODEL_CHECK[id_], "can": can, "cost": cost, "notes": notes}
+
     return [
-        {"id": "antigravity-host", "available": host == "antigravity", "how": "the host's built-in image generator",
-         "can": ["image", "layer", "element", "depth"], "cost": "Antigravity plan quota",
-         "quality": "high; reported 1K max, one image per call"},
-        {"id": "gemini", "available": bool(key_var), "how": f"Gemini API, key in {key_var}" if key_var else
-         "needs GEMINI_API_KEY (paid tier)", "can": full, "cost": "about $0.05 (2K) / $0.11 (4K) per image",
-         "quality": "highest: native layer decomposition, up to 8K, depth maps"},
-        {"id": "openrouter", "available": bool(os.environ.get("OPENROUTER_API_KEY")),
-         "how": "OpenRouter chat completions, key in OPENROUTER_API_KEY" if os.environ.get("OPENROUTER_API_KEY")
-         else "needs OPENROUTER_API_KEY", "can": ["image", "decompose", "layer", "element", "depth", "upscale"],
-         "cost": "OpenRouter credits, Google price plus fee", "quality": "same model as gemini; no svg_layering"},
-        {"id": "vertex", "available": bool(os.environ.get("GOOGLE_CLOUD_PROJECT") and gcloud),
-         "how": "Vertex AI generateContent via gcloud ADC", "can": full, "cost": "Google Cloud billing",
-         "quality": "same model as gemini"},
-        {"id": "agy", "available": bool(agy), "how": "Antigravity CLI headless `agy -p` (experimental)",
-         "can": ["image", "layer", "element", "depth"], "cost": "Antigravity plan quota",
-         "quality": "as antigravity-host, but the subagent may rewrite prompts and headless runs can hang"},
-        {"id": "codex", "available": bool(codex) and _codex_logged_in(codex),
-         "how": "Codex CLI built-in image generation", "can": ["image", "element"], "cost": "ChatGPT plan quota",
-         "quality": "good single images; no pixel-locked layers; transparency may need keying"},
-        {"id": "manual", "available": True, "how": "prompts.md for Antigravity / Gemini app / AI Studio, then `collect`",
-         "can": full, "cost": "free tiers of those apps", "quality": "depends on the app; Gemini app is 2K max"},
+        route("antigravity-host", host == "antigravity", "the host's built-in image generator, then `collect`",
+              PER_CALL, "Antigravity plan quota",
+              "one image per call, about 1K; the user confirms the generator is Nano Banana 3"),
+        route("gemini", not route_problem("gemini"), f"Gemini API, key in {key_var}" if key_var else
+              "needs GEMINI_API_KEY (paid tier)", FULL, "about $0.05 (2K) / $0.11 (4K) per image",
+              "highest control: one-call layer decomposition, native alpha, up to 8K"),
+        route("openrouter", not route_problem("openrouter"), "OpenRouter chat completions, key in OPENROUTER_API_KEY"
+              if not route_problem("openrouter") else "needs OPENROUTER_API_KEY", FULL,
+              "OpenRouter credits, Google price plus fee",
+              "verified end to end: one-call decomposition, native alpha, depth map; every response is model-checked"),
+        route("vertex", not route_problem("vertex"), "Vertex AI generateContent via gcloud ADC (global location)",
+              FULL, "Google Cloud billing", "same model and parameters as gemini; not yet run end to end here"),
+        route("agy", not route_problem("agy"), "Antigravity CLI headless `agy -p` (experimental)", PER_CALL,
+              "Antigravity plan quota",
+              "the scripts cannot see the model; needs the user's confirmation and --allow-agent-cli"),
+        route("manual", True, "prompts.md in AI Studio (model gemini-nano-banana-3 selected) or another interface "
+              "that shows Nano Banana 3, then `collect`", FULL, "free tiers of those interfaces",
+              "the user confirms the interface used Nano Banana 3"),
     ]
+
+
+ATTEST = (f"The scripts cannot see which model the {{where}} uses. This skill works only with {MODEL_NAME}: "
+          f"confirm that it generates with {MODEL_NAME} ({GEMINI_MODEL}) before any image is made.")
 
 
 def recommend(host: str, provs: list[dict]) -> tuple[str, str | None]:
     avail = {p["id"] for p in provs if p["available"]}
-    paid = next((p for p in ("gemini", "vertex", "openrouter") if p in avail), None)
+    paid = next((p for p in ("gemini", "openrouter", "vertex") if p in avail), None)
     if host == "antigravity":
+        attest = ATTEST.format(where="Antigravity image generator")
         if paid:
-            return "antigravity-host", ("Generate inside Antigravity (plan quota, about 1K) or through the "
-                                        f"{paid} API (paid, 2K-4K, native one-call layer decomposition)?")
-        return "antigravity-host", None
+            return "antigravity-host", (f"Generate inside Antigravity (plan quota, about 1K) or through the {paid} API "
+                                        f"(paid, 2K-4K, one-call layer decomposition, model checked by the scripts)? "
+                                        f"For Antigravity: {attest}")
+        return "antigravity-host", attest
     if paid and "agy" in avail:
-        return paid, ("Antigravity is installed. Route images through it (plan quota, experimental headless, "
-                      f"about 1K) or through the {paid} API (paid, 2K-4K, native layers)?")
+        return paid, ("Antigravity is installed. Route images through it (plan quota, experimental headless, about "
+                      f"1K, {ATTEST.format(where='Antigravity CLI')}) or through the {paid} API "
+                      "(paid, 2K-4K, model checked by the scripts)?")
     if paid:
         return paid, None
     if "agy" in avail:
-        return "agy", ("Only the experimental Antigravity CLI route is set up. Use it, or open this task in "
-                       "Antigravity / add a GEMINI_API_KEY for the highest quality?")
-    if "codex" in avail:
-        return "codex", ("Codex can make single images and cut-outs but not pixel-locked parallax layers. "
-                         "Use Codex for elements, and the manual route (prompts.md) or a GEMINI_API_KEY for scenes?")
-    return "manual", ("No image route is configured. Add a GEMINI_API_KEY (best quality), open the task in "
-                      "Antigravity, or use the manual route with prompts.md?")
+        return "agy", ("Only the experimental Antigravity CLI route is set up. "
+                       + ATTEST.format(where="Antigravity CLI")
+                       + " Or add GEMINI_API_KEY / OPENROUTER_API_KEY for a route the scripts verify.")
+    return "manual", (f"No {MODEL_NAME} route is configured. Add GEMINI_API_KEY or OPENROUTER_API_KEY to your "
+                      f"environment (best quality, model checked by the scripts), or use the manual route: paste "
+                      f"prompts.md into AI Studio with {GEMINI_MODEL} selected. Which one?")
 
 
 def tools() -> dict:
@@ -110,6 +131,7 @@ def run() -> dict:
     missing = [k for k in ("vtracer", "resvg_py") if not t["python"][k]]
     return {
         "host": host,
+        "image_model": f"{MODEL_NAME} ({GEMINI_MODEL}); the only image model this skill uses",
         "providers": provs,
         "recommended": best,
         "ask_user": question,

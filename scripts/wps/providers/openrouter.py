@@ -1,7 +1,8 @@
-"""Nano Banana 3 through OpenRouter's chat completions (one key for many models).
+"""Nano Banana 3 through OpenRouter's chat completions.
 
-`image_config` is passed through to the provider; which keys Google honours there is checked by the
-pipeline (alpha, size, layer count), not assumed.
+OpenRouter routes to many models, so the model is pinned (`providers.OPENROUTER_MODEL`) and every response
+must report it: an answer from any other model is rejected, never kept. `image_config` is passed through to
+Google; which keys it honours is checked by the pipeline (alpha, size, layer count), not assumed.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import urllib.request
 from pathlib import Path
 
 from ..util import ref_file
+from . import MODEL_NAME, OPENROUTER_MODEL, is_nano_banana_3
 from .gemini import MAX_IMAGE_BYTES, MAX_RESPONSE_BYTES, ProviderError, _mime, _with_retries
 
 # Signed result URLs OpenRouter may return instead of inline data; nothing else is fetched.
@@ -39,7 +41,6 @@ def _fetch_result(url: str) -> tuple[str, bytes]:
     return kind, data
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
-MODEL = os.environ.get("WPS_OPENROUTER_MODEL", "google/gemini-nano-banana-3")
 TIMEOUT_S = 900
 
 
@@ -54,19 +55,16 @@ def _data_url(path: Path) -> str:
 def build_request(job: dict, task_dir: Path) -> dict:
     content: list[dict] = [{"type": "image_url", "image_url": {"url": _data_url(ref_file(task_dir, r))}}
                            for r in job.get("refs", [])]
-    if job["kind"] != "upscale":
-        content.append({"type": "text", "text": job["prompt"]})
+    content.append({"type": "text", "text": job["prompt"]})
     cfg: dict = {"image_size": job.get("image_size", "2K")}
-    if job["kind"] != "upscale" and job.get("aspect_ratio"):
+    if job.get("aspect_ratio"):
         cfg["aspect_ratio"] = job["aspect_ratio"]
-    if job["kind"] not in ("decompose", "upscale", "svg") and job.get("background", "auto") != "auto":
+    if job["kind"] != "decompose" and job.get("background", "auto") != "auto":
         cfg["background"] = job["background"]
         cfg["output_format"] = "png"
-    body = {"model": job.get("model", MODEL), "messages": [{"role": "user", "content": content}],
-            "modalities": ["image", "text"], "image_config": cfg}
-    if job["kind"] in ("decompose", "layer", "element", "depth"):
-        body["reasoning"] = {"effort": "high"}
-    return body
+    # No `models` fallback list and no auto router: one pinned model or an error.
+    return {"model": OPENROUTER_MODEL, "messages": [{"role": "user", "content": content}],
+            "modalities": ["image", "text"], "image_config": cfg, "reasoning": {"effort": "high"}}
 
 
 def parse_images(resp: dict) -> list[tuple[str, bytes]]:
@@ -80,6 +78,12 @@ def parse_images(resp: dict) -> list[tuple[str, bytes]]:
             elif url:
                 out.append(_fetch_result(url))
     return out
+
+
+def check_model(resp: dict) -> None:
+    reported = resp.get("model")
+    if not is_nano_banana_3(str(reported) if reported else None, OPENROUTER_MODEL):
+        raise ProviderError(f"OpenRouter answered with {str(reported)[:80]!r}, not {MODEL_NAME}; nothing was kept")
 
 
 def run(job: dict, task_dir: Path) -> tuple[list[tuple[str, bytes]], dict]:
@@ -110,6 +114,7 @@ def run(job: dict, task_dir: Path) -> tuple[list[tuple[str, bytes]], dict]:
     resp = _with_retries(call)
     if "error" in resp:
         raise ProviderError(f"OpenRouter: {json.dumps(resp['error'])[:500]}")
+    check_model(resp)
     images = parse_images(resp)
     if not images:
         text = (resp.get("choices") or [{}])[0].get("message", {}).get("content") or ""

@@ -1,4 +1,4 @@
-"""Run jobs through a scripted provider, or collect files produced in Antigravity / by hand."""
+"""Run jobs through a scripted Nano Banana 3 route, or collect files made in Antigravity / by hand."""
 
 from __future__ import annotations
 
@@ -10,17 +10,16 @@ import numpy as np
 from PIL import Image
 
 from . import imaging
-from .providers import cli_agents, gemini, openrouter
+from .providers import COLLECT_ROUTES, MODEL_NAME, SCRIPTED_ROUTES, agy, gemini, openrouter, provenance
 from .providers.gemini import ProviderError
 from .util import MAX_PIXELS, read_json, save_rgba, write_json
 
-# What each scripted provider can do with quality. The rest goes through another route.
+# Job kinds each scripted route handles. `agy` returns one image per call, so scenes go per layer there.
 CAPABILITIES = {
-    "gemini": {"image", "decompose", "layer", "element", "depth", "upscale", "svg"},
-    "vertex": {"image", "decompose", "layer", "element", "depth", "upscale", "svg"},
-    "openrouter": {"image", "decompose", "layer", "element", "depth", "upscale"},
+    "gemini": {"image", "decompose", "layer", "element", "depth"},
+    "vertex": {"image", "decompose", "layer", "element", "depth"},
+    "openrouter": {"image", "decompose", "layer", "element", "depth"},
     "agy": {"image", "layer", "element", "depth"},
-    "codex": {"image", "element"},
 }
 MAX_PARALLEL = 3
 
@@ -50,7 +49,8 @@ def normalize(job: dict, img: Image.Image, task_dir: Path, out_rel: str) -> dict
         if key is None:
             return {"ok": False, "error": "expected transparency but got an opaque image with no flat background"}
         arr = imaging.key_out(arr[..., :3], key)
-        notes.append(f"keyed out flat background {np.round(key * 255).astype(int).tolist()}")
+        notes.append(f"recovered: no native alpha, keyed out flat background "
+                     f"{np.round(key * 255).astype(int).tolist()}; check its edges in verify")
     if job["kind"] in ("decompose", "layer", "depth") and (size := canvas_size(task_dir)):
         src_ratio, got_ratio = size[0] / size[1], arr.shape[1] / arr.shape[0]
         if abs(src_ratio - got_ratio) / src_ratio > 0.01:
@@ -95,6 +95,20 @@ def store(job: dict, produced: list, task_dir: Path) -> None:
     job["notes"] = results
 
 
+def check_route(provider: str) -> None:
+    """Refuse anything that is not a Nano Banana 3 route, and a route that is not set up, before any job runs."""
+    if provider not in SCRIPTED_ROUTES:
+        hint = " (collect files made there with `collect --route`)" if provider in COLLECT_ROUTES else ""
+        raise ProviderError(f"{provider!r} is not a scripted {MODEL_NAME} route; use one of {list(SCRIPTED_ROUTES)}"
+                            f"{hint}. No other image model is supported.")
+    from .doctor import route_problem
+
+    problem = route_problem(provider)
+    if problem:
+        raise ProviderError(f"route {provider} is not set up: {problem}. Run `doctor`; without any scripted route "
+                            "use the manual route (prompts.md, then `collect --route manual`).")
+
+
 def execute(job: dict, task_dir: Path, provider: str) -> None:
     if provider in ("gemini", "vertex"):
         images = gemini.run(job, task_dir, backend=provider)
@@ -104,12 +118,11 @@ def execute(job: dict, task_dir: Path, provider: str) -> None:
         store(job, [data for _, data in images], task_dir)
         if usage.get("cost") is not None:
             job["cost_usd"] = usage["cost"]
-    elif provider == "codex":
-        store(job, cli_agents.run_codex(job, task_dir), task_dir)
     elif provider == "agy":
-        store(job, cli_agents.run_agy(job, task_dir), task_dir)
+        store(job, agy.run(job, task_dir), task_dir)
     else:
         raise ProviderError(f"unknown provider {provider}")
+    job["provenance"] = provenance(provider)
 
 
 def select(jobs: list[dict], provider: str, only: set[str] | None) -> list[dict]:
@@ -124,7 +137,7 @@ def select(jobs: list[dict], provider: str, only: set[str] | None) -> list[dict]
             continue
         if j["kind"] not in caps:
             if j["status"] != "done":
-                j["status"], j["error"] = "skipped", f"{provider} cannot do '{j['kind']}' with quality; use another route"
+                j["status"], j["error"] = "skipped", f"{provider} cannot do '{j['kind']}'; use another {MODEL_NAME} route"
             continue
         chosen.append(j)
     return chosen
@@ -133,8 +146,10 @@ def select(jobs: list[dict], provider: str, only: set[str] | None) -> list[dict]
 def run(task_dir: Path, provider: str, only: set[str] | None = None, force: bool = False,
         allow_agent_cli: bool = False) -> dict:
     if provider == "agy" and not allow_agent_cli:
-        raise ProviderError("the agy route starts an unsandboxed Antigravity agent; it needs explicit consent "
-                            "(--allow-agent-cli)")
+        raise ProviderError(f"the agy route starts an unsandboxed Antigravity agent, and the scripts cannot see "
+                            f"which image model it uses; it needs the user's consent and their confirmation that "
+                            f"Antigravity generates with {MODEL_NAME} (--allow-agent-cli)")
+    check_route(provider)
     data = read_json(task_dir / "jobs.json")
     jobs = data["jobs"]
     by_id = {j["id"]: j for j in jobs}
@@ -179,11 +194,19 @@ def run(task_dir: Path, provider: str, only: set[str] | None = None, force: bool
     return summary(data, stopped_on_quota=bool(stop))
 
 
-def collect(task_dir: Path) -> dict:
-    """Validate and normalise files that Antigravity or a person saved into the task folder."""
+def collect(task_dir: Path, route: str) -> dict:
+    """Validate and normalise files that Antigravity or a person saved into the task folder.
+
+    `route` says where they were made; both routes require the user's confirmation that the images came
+    from Nano Banana 3, and it is recorded with every adopted file."""
+    if route not in COLLECT_ROUTES:
+        raise ProviderError(f"collect adopts files from {list(COLLECT_ROUTES)}, not {route!r}")
     data = read_json(task_dir / "jobs.json")
+    # Files a finished job already wrote (a one-call decomposition writes every layer) are not adopted
+    # again by the other route's jobs: their provenance stays the route that made them.
+    made = {o for j in data["jobs"] if j["status"] == "done" for o in j["outputs"]}
     for job in data["jobs"]:
-        if job["status"] == "done":
+        if job["status"] == "done" or set(job["outputs"]) <= made:
             continue
         present = [o for o in job["outputs"] if (task_dir / o).is_file()]
         if len(present) != len(job["outputs"]):
@@ -198,6 +221,7 @@ def collect(task_dir: Path) -> dict:
                     raise ProviderError(f"{rel}: {res['error']}")
                 notes += res["notes"]
             job["status"], job["notes"] = "done", notes
+            job["provenance"] = provenance(route)
             job.pop("error", None)
         except ProviderError as e:
             job["status"], job["error"] = "failed", str(e)
@@ -220,4 +244,6 @@ def summary(data: dict, stopped_on_quota: bool = False) -> dict:
         "ok": complete(jobs),
         "stopped_on_quota": stopped_on_quota,
         "jobs": [{k: j[k] for k in ("id", "kind", "status", "error", "notes", "outputs") if j.get(k)} for j in jobs],
+        "generated_with": sorted({f"{j['provenance']['model']} via {j['provenance']['route']} "
+                                  f"(model check: {j['provenance']['check']})" for j in jobs if j.get("provenance")}),
     }

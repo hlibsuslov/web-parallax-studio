@@ -72,12 +72,6 @@ class GeminiRequests(unittest.TestCase):
         self.assertEqual(body["response_format"]["background"], "transparent")
         self.assertEqual(body["response_format"]["mime_type"], "image/png")
 
-    def test_upscale_has_no_text_and_no_aspect(self):
-        body = gemini.build_request({"kind": "upscale", "prompt": "", "refs": ["src.png"], "aspect_ratio": "1:1"}, self.d)
-        self.assertEqual([p["type"] for p in body["input"]], ["image"])
-        self.assertNotIn("aspect_ratio", body["response_format"])
-        self.assertEqual(body["generation_config"], {"image_config": {"task": "upscale"}})
-
     def test_parse_skips_thought_images(self):
         img = base64.b64encode(b"PNGDATA").decode()
         resp = {"steps": [{"type": "thought", "content": [{"type": "image", "data": img}]},
@@ -198,15 +192,17 @@ class Vector(unittest.TestCase):
 class Routing(unittest.TestCase):
     def _provs(self, *ids):
         return [{"id": i, "available": i in ids}
-                for i in ("antigravity-host", "gemini", "openrouter", "vertex", "agy", "codex", "manual")]
+                for i in ("antigravity-host", "gemini", "openrouter", "vertex", "agy", "manual")]
 
     def test_recommendations(self):
-        self.assertEqual(doctor.recommend("antigravity", self._provs("antigravity-host", "manual")), ("antigravity-host", None))
+        best, q = doctor.recommend("antigravity", self._provs("antigravity-host", "manual"))
+        self.assertEqual(best, "antigravity-host")
+        self.assertIn("confirm", q, "the in-host generator cannot be model-checked: the user confirms")
         best, q = doctor.recommend("claude-code", self._provs("gemini", "agy", "manual"))
         self.assertEqual(best, "gemini")
         self.assertIn("Antigravity", q)
         self.assertEqual(doctor.recommend("claude-code", self._provs("gemini", "manual")), ("gemini", None))
-        self.assertEqual(doctor.recommend("codex", self._provs("codex", "manual"))[0], "codex")
+        self.assertEqual(doctor.recommend("codex", self._provs("manual"))[0], "manual")
         self.assertEqual(doctor.recommend("claude-code", self._provs("openrouter", "manual")), ("openrouter", None))
         self.assertEqual(doctor.recommend("unknown", self._provs("manual"))[0], "manual")
 
@@ -222,7 +218,6 @@ class Routing(unittest.TestCase):
               {"id": "el-x", "kind": "element", "status": "pending"}]
         self.assertEqual([j["id"] for j in jobs.select([dict(j) for j in js], "gemini", None)], ["decompose", "el-x"])
         self.assertEqual([j["id"] for j in jobs.select([dict(j) for j in js], "agy", None)], ["layer-L1", "el-x"])
-        self.assertEqual([j["id"] for j in jobs.select([dict(j) for j in js], "codex", None)], ["el-x"])
 
 
 if __name__ == "__main__":

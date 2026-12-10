@@ -17,7 +17,7 @@ def job(id, kind, route=None, status="pending"):
 class Selection(unittest.TestCase):
     def test_done_jobs_keep_their_status(self):
         js = [job("layer-L1", "layer", "per-layer", "done"), job("depth", "depth", status="done")]
-        jobs.select(js, "codex", None)
+        jobs.select(js, "agy", None)
         self.assertEqual([j["status"] for j in js], ["done", "done"])
 
     def test_explicit_only_crosses_routes(self):

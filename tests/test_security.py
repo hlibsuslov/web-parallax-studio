@@ -72,10 +72,10 @@ class Gates(unittest.TestCase):
             safe_argv(["x.bat", "a(b)"])
 
     def test_unsafe_job_id_for_agy(self):
-        from wps.providers import cli_agents
+        from wps.providers import agy
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaisesRegex(ProviderError, "unsafe job id"):
-                cli_agents.run_agy({"id": "../../x", "kind": "element", "prompt": "p", "outputs": ["a.png"]}, Path(d))
+                agy.run({"id": "../../x", "kind": "element", "prompt": "p", "outputs": ["a.png"]}, Path(d))
 
 
 class Preview(unittest.TestCase):

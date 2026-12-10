@@ -40,7 +40,7 @@ class Kinds(unittest.TestCase):
         noisy[..., 3] = 0
         noisy[100:300, 100:300, 3] = 255
         Image.fromarray(noisy, "RGBA").save(self.task / "elements" / "rock.png")
-        self.assertTrue(jobs.collect(self.task)["ok"])
+        self.assertTrue(jobs.collect(self.task, "manual")["ok"])
         self.assertTrue(verify.report(self.task)["ok"])
         res = export.export(self.task, None)
         scene = json.loads(Path(res["scene"]).read_text())
@@ -61,7 +61,7 @@ class Kinds(unittest.TestCase):
         self._plan({"kind": "turntable", "name": "mug", "views": {"subject": "a mug", "count": 3, "yaw_range": [-20, 20]}})
         for i, s in enumerate((0.8, 1.0, 1.2)):
             orb(400, s).save(self.task / "views" / f"v{i}.png")
-        self.assertTrue(jobs.collect(self.task)["ok"])
+        self.assertTrue(jobs.collect(self.task, "manual")["ok"])
         self.assertIn("scale", " ".join(verify.report(self.task)["issues"]))
         res = export.export(self.task, None)
         scene = json.loads(Path(res["scene"]).read_text())
