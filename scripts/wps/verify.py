@@ -72,6 +72,39 @@ def topmost_regions(layers: list[np.ndarray]) -> list[np.ndarray]:
     return regions
 
 
+def edges_aligned(layer: np.ndarray, src: np.ndarray, region: np.ndarray, shift: int = 3) -> bool:
+    """True when the layer's visible edges sit exactly on the source's: their gradient correlation peaks at
+    zero offset. A large colour difference with aligned edges is tonal drift (the model cleared haze or
+    relit the object), which re-colouring fixes; misaligned edges need a regenerated layer."""
+    if region.sum() < 200:
+        return False
+    def grad(a: np.ndarray) -> np.ndarray:
+        return np.hypot(*np.gradient(a[..., :3].mean(axis=2)))
+    gl, gs = grad(layer), grad(src)
+
+    def corr(dy: int, dx: int) -> float:
+        moved = np.roll(np.roll(gl, dy, 0), dx, 1)
+        c = np.corrcoef(moved[region], gs[region])[0, 1]
+        return float(c) if np.isfinite(c) else 0.0
+
+    here = corr(0, 0)
+    around = max(corr(dy, dx) for dy, dx in ((shift, 0), (-shift, 0), (0, shift), (0, -shift)))
+    return here >= 0.6 and here > around + 0.1
+
+
+def match_tone(layer: np.ndarray, src: np.ndarray, region: np.ndarray) -> np.ndarray:
+    """Shift and scale each colour channel of the whole layer so its visible part matches the source's
+    statistics, keeping the completed hidden parts in the same tone as what is visible."""
+    out = layer.copy()
+    solid = layer[..., 3] > 0
+    for c in range(3):
+        a, b = layer[..., c][region], src[..., c][region]
+        scale = float(b.std() / max(a.std(), 1e-4))
+        scale = min(max(scale, 0.5), 2.0)
+        out[..., c] = np.where(solid, np.clip((layer[..., c] - a.mean()) * scale + b.mean(), 0, 1), layer[..., c])
+    return out
+
+
 def _mae(a: np.ndarray, b: np.ndarray, mask: np.ndarray) -> float | None:
     if mask.sum() < 50:
         return None
@@ -120,8 +153,12 @@ def scene_report(task_dir: Path) -> dict:
             issues.append(f"{meta['id']}: almost empty; the model dropped this element")
         limit = PLATE_DRIFT_MAX if i == 0 else LAYER_DRIFT_MAX
         if rec["drift_mae"] is not None and rec["drift_mae"] > limit:
-            issues.append(f"{meta['id']}: drifts from the original (MAE {rec['drift_mae']} > {limit}); "
-                          "run `stabilize`, then regenerate this layer if it stays high")
+            if i > 0 and edges_aligned(lay, src, region):
+                issues.append(f"{meta['id']}: tone differs from the original (MAE {rec['drift_mae']} > {limit}) "
+                              "but its edges are aligned; `stabilize` re-colours it")
+            else:
+                issues.append(f"{meta['id']}: drifts from the original (MAE {rec['drift_mae']} > {limit}); "
+                              "run `stabilize`, then regenerate this layer if it stays high")
         per_layer.append(rec)
     comp = composite(layers)
     recomposite = round(float(np.abs(comp[..., :3] - src[..., :3]).mean() * 255), 2)
@@ -183,11 +220,16 @@ def stabilize(task_dir: Path, margin: int = 6) -> dict:
         if i == 0:
             continue
         mae = _mae(layers[i], src, region)
-        if mae is not None and mae <= LAYER_DRIFT_MAX:
+        lid = plan["layers"][i]["id"]
+        if mae is not None and mae > LAYER_DRIFT_MAX and edges_aligned(layers[i], src, region):
+            layers[i] = match_tone(layers[i], src, region)
             layers[i][..., :3] = np.where(region[..., None], src[..., :3], layers[i][..., :3])
-            actions.append(f"{plan['layers'][i]['id']}: visible surface locked to source (MAE was {mae})")
+            actions.append(f"{lid}: edges aligned, tone differed (MAE was {mae}): re-coloured and locked to source")
+        elif mae is not None and mae <= LAYER_DRIFT_MAX:
+            layers[i][..., :3] = np.where(region[..., None], src[..., :3], layers[i][..., :3])
+            actions.append(f"{lid}: visible surface locked to source (MAE was {mae})")
         elif mae is not None:
-            actions.append(f"{plan['layers'][i]['id']}: misaligned (MAE {mae}), left as is: regenerate it")
+            actions.append(f"{lid}: misaligned (MAE {mae}), left as is: regenerate it")
     for f, lay in zip(files, layers):
         save_rgba(lay, f)
     return {"ok": True, "actions": actions, "backup": str(backup)}

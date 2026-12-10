@@ -35,6 +35,8 @@ class Structure(unittest.TestCase):
         self.assertEqual(structure.recommend_mode(free, True)[0], "layers")
         forced = structure.classify([PLATE, BIRD, CLIFF], [META[0], {**META[1], "detached": False}, META[2]])
         self.assertTrue(forced[0]["attached"] and forced[0]["override"])
+        living = structure.classify([PLATE, BIRD, CLIFF], [META[0], META[1], {**META[2], "motion": {"float": 0.01}}])
+        self.assertEqual((living[1]["attached"], living[1]["basis"]), (False, "plan-motion"))
 
     def test_depth_jump_detaches_an_object_painted_over_a_surface(self):
         # The cliff is completed under the bird, so their outlines touch: outline contact alone says attached.

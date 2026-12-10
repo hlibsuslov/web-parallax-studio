@@ -51,7 +51,10 @@ rendering: the seams show as soon as the pointer moves (export measures them and
 7. Painted rain or snow freezes in mid-air once layers move: remove it.
 8. Notches: if a framing element was carved around the subject, put that element behind the subject in the
    plan so movement never exposes the notch.
-9. Name hidden extents the far layer must complete: "the cliff including its base down to the waterline
+9. A surface that runs both behind and in front of the subject (a jungle canopy around a temple, a crowd
+   around a speaker, terrain around a building) is split at the subject: one layer behind it, one in front.
+   In one layer behind the subject, the subject's completed base covers what stood in front of it.
+10. Name hidden extents the far layer must complete: "the cliff including its base down to the waterline
    behind the foreground grass". Seams open exactly where this was missing.
 
 ## Layer order, z and the focal plane
@@ -85,7 +88,10 @@ Generate a scene and its elements with the same style block so they belong toget
 
 ## Refusals, drift and recoveries
 
-If the model refuses or keeps missing an element, simplify the description, not the invariants. If a layer
-drifts after `stabilize`, regenerate only that layer with the per-layer prompt; a full re-decomposition
-changes the other layers too. A layer that came back opaque and was keyed out is a recovery: look at its
+If the model refuses or keeps missing an element, simplify the description, not the invariants. `verify`
+tells tonal drift (edges aligned, the model cleared haze or relit the object; `stabilize` re-colours it)
+from misalignment (edges off; regenerate). If a layer stays misaligned after `stabilize`, regenerate only
+that layer with the per-layer prompt; a full re-decomposition changes the other layers too. Give living
+elements `motion`: it also keeps them separate planes, because depth maps read small flying things as the
+background behind them. A layer that came back opaque and was keyed out is a recovery: look at its
 edges, and regenerate it if a halo or a missing thin part shows.

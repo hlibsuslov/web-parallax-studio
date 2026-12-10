@@ -51,7 +51,10 @@ fallback list, `modalities: ["image","text"]`, `image_config: {image_size, aspec
 output_format}`, references as `image_url` data URLs, `reasoning.effort: "high"`. Images come back in
 `choices[0].message.images[].image_url.url`; result URLs are fetched only from OpenRouter's storage hosts.
 OpenRouter routes to many models, so every response must name Nano Banana 3 or it is rejected and nothing is
-written. `usage.cost` is stored per job as `cost_usd`. A 2K scene (source, five layers, depth map) cost $0.44.
+written. `usage.cost` is stored per job as `cost_usd`. A 2K scene (source, five layers, depth map) cost
+$0.44-0.73 in real runs (the higher figure when the one-call decomposition fell back to per-layer calls).
+OpenRouter refuses a request (HTTP 402) when the balance does not cover its worst-case cost together with
+the requests in flight: run one task at a time, and top up before a scene's decomposition.
 
 ## vertex
 
