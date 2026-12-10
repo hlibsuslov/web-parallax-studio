@@ -88,6 +88,15 @@ def parse_text(resp: dict) -> str:
                      for b in s.get("content", []) if b.get("type") == "text").strip()
 
 
+def parse_json(raw: bytes) -> dict:
+    """Long requests are kept alive with blank lines; a connection that closes after them carries no answer.
+    That is a transient failure worth one retry, not a reason to give up on the job."""
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        raise ProviderError(f"no JSON answer ({len(raw)} bytes, keep-alive only or cut off)", retryable=True) from None
+
+
 def check_model(reported: str | None) -> None:
     """Google addresses the pinned id directly; if the response still names a model, it must be that one."""
     if reported is not None and not is_nano_banana_3(str(reported), GEMINI_MODEL):
@@ -102,7 +111,7 @@ def _post(url: str, body: dict, headers: dict) -> dict:
             raw = r.read(MAX_RESPONSE_BYTES + 1)
         if len(raw) > MAX_RESPONSE_BYTES:
             raise ProviderError("response larger than 256 MB")
-        return json.loads(raw)
+        return parse_json(raw)
     except urllib.error.HTTPError as e:
         detail = e.read(4096).decode("utf-8", "replace")[:800]
         raise ProviderError(f"HTTP {e.code}: {detail}", status=e.code,

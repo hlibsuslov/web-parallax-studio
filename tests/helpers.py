@@ -65,7 +65,8 @@ def fake_model_outputs(task_dir: Path) -> None:
     flat magenta background instead of alpha, others clean."""
     layers = scene_layers()
     rng = np.random.default_rng(0)
-    plate = np.asarray(layers[0].convert("RGB"), np.int16) + rng.integers(-14, 15, (H, W, 3))
+    # A regenerated plate drifts in tone (and grain) everywhere.
+    plate = np.asarray(layers[0].convert("RGB"), np.int16) + np.array([14, 4, -10]) + rng.integers(-6, 7, (H, W, 3))
     Image.fromarray(np.clip(plate, 0, 255).astype(np.uint8)).save(task_dir / "layers" / "L1.png")
     layers[1].save(task_dir / "layers" / "L2.png")
     magenta = Image.new("RGBA", (W, H), (255, 0, 255, 255))

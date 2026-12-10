@@ -81,6 +81,22 @@ class PinnedModel(unittest.TestCase):
         with self.assertRaisesRegex(ProviderError, "not Nano Banana 3"):
             gemini.check_model("gemini-3-pro-image")
 
+    def test_keep_alive_without_an_answer_is_retried(self):
+        with self.assertRaises(ProviderError) as cm:
+            gemini.parse_json(b"\n" * 66 + b"   ")
+        self.assertTrue(cm.exception.retryable)
+        calls = []
+
+        def flaky():
+            calls.append(1)
+            if len(calls) == 1:
+                return gemini.parse_json(b"\n\n")
+            return {"ok": 1}
+
+        with mock.patch.object(gemini.time, "sleep"):
+            self.assertEqual(gemini._with_retries(flaky), {"ok": 1})
+        self.assertEqual(len(calls), 2)
+
     def test_plan_cannot_choose_a_model(self):
         for key in ("model", "provider", "generator"):
             with self.assertRaisesRegex(plan.PlanError, "fixed to Nano Banana 3"):
