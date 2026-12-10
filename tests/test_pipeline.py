@@ -31,7 +31,7 @@ class ScenePipeline(unittest.TestCase):
         self.assertTrue((self.task / "prompts.md").is_file())
 
         fake_model_outputs(self.task)
-        col = jobs.collect(self.task)
+        col = jobs.collect(self.task, "manual")
         self.assertTrue(col["ok"], col)
         l3 = np.asarray(Image.open(self.task / "layers" / "L3.png"))
         self.assertEqual(l3.shape, (600, 960, 4))
@@ -75,7 +75,7 @@ class ScenePipeline(unittest.TestCase):
         y, x = np.indices((600, 960))
         board = np.where((((x // 16) + (y // 16)) % 2)[..., None] == 0, 204, 255).astype(np.uint8)
         Image.fromarray(np.repeat(board, 3, axis=2)).save(self.task / "layers" / "L2.png")
-        col = jobs.collect(self.task)
+        col = jobs.collect(self.task, "manual")
         l2 = next(j for j in col["jobs"] if j["id"] == "layer-L2")
         self.assertEqual(l2["status"], "failed")
         self.assertIn("checkerboard", l2["error"])

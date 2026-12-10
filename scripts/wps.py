@@ -5,8 +5,10 @@
   init      --name N [--image F] create a task folder (from an image, or empty for a brief)
   analyze   --project P --task T read the project's design into design_context.json + refs/
   plan      --task T             plan.json -> jobs.json + prompts.md
-  run       --task T --provider gemini|vertex|openrouter|codex|agy [--only id,..] [--force]
-  collect   --task T             adopt files saved by Antigravity or by hand
+  run       --task T --provider gemini|vertex|openrouter|agy [--only id,..] [--force]
+  collect   --task T --route antigravity-host|manual   adopt files made in Antigravity or by hand
+
+Every image comes from Nano Banana 3; the routes are ways to reach it, never other models.
   verify    --task T             QA numbers + contact sheets
   stabilize --task T             lock layers to the source where they drifted
   export    --task T [--dest D] [--runtime-dest R] [--react] [--depth-source model|layers]
@@ -38,15 +40,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--project", default=".")
     p.add_argument("--task")
     p.add_argument("--refs", type=int, default=4)
-    for name in ("plan", "collect", "verify", "stabilize", "preview"):
+    for name in ("plan", "verify", "stabilize", "preview"):
         sub.add_parser(name).add_argument("--task", required=True)
+    p = sub.add_parser("collect")
+    p.add_argument("--task", required=True)
+    p.add_argument("--route", required=True, help="where the files were made: antigravity-host or manual")
     p = sub.add_parser("run")
     p.add_argument("--task", required=True)
-    p.add_argument("--provider", required=True, choices=["gemini", "vertex", "openrouter", "codex", "agy"])
+    p.add_argument("--provider", required=True, help="a Nano Banana 3 route: gemini, vertex, openrouter or agy")
     p.add_argument("--only", help="comma-separated job ids")
     p.add_argument("--force", action="store_true")
     p.add_argument("--allow-agent-cli", action="store_true",
-                   help="required for --provider agy: it starts a full agent without a sandbox flag")
+                   help="required for --provider agy: it starts a full agent without a sandbox flag, and the "
+                        "user has confirmed it generates with Nano Banana 3")
     p = sub.add_parser("export")
     p.add_argument("--task", required=True)
     p.add_argument("--dest")
@@ -82,7 +88,11 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     elif a.cmd == "collect":
         from wps import jobs
-        res = jobs.collect(task)
+        try:
+            res = jobs.collect(task, a.route)
+        except jobs.ProviderError as e:
+            emit({"ok": False, "error": str(e)})
+            return 2
     elif a.cmd == "verify":
         from wps import verify
         res = verify.report(task)

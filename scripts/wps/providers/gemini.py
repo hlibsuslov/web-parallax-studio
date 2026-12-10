@@ -1,6 +1,7 @@
 """Nano Banana 3 over the Gemini API Interactions endpoint (AI Studio key) or Vertex AI.
 
-Dependency-free (urllib). The key is read from the environment and never printed.
+Dependency-free (urllib). The key is read from the environment and never printed. The model id is pinned
+(`providers.GEMINI_MODEL`); a response that names any other model is rejected.
 """
 
 from __future__ import annotations
@@ -17,8 +18,8 @@ import urllib.request
 from pathlib import Path
 
 from ..util import ref_file, safe_argv
+from . import GEMINI_MODEL, MODEL_NAME, is_nano_banana_3
 
-MODEL = os.environ.get("WPS_GEMINI_MODEL", "gemini-nano-banana-3")
 INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 API_REVISION = "2026-05-20"
 VERTEX_URL = ("https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/"
@@ -57,33 +58,17 @@ def _refs(job: dict, task_dir: Path) -> list[Path]:
 
 def build_request(job: dict, task_dir: Path) -> dict:
     """Interactions API body for one job. Pure function, unit-tested."""
-    kind = job["kind"]
     parts = [image_part(p) for p in _refs(job, task_dir)]
-    if kind != "upscale":
-        parts.append({"type": "text", "text": job["prompt"]})
-
+    parts.append({"type": "text", "text": job["prompt"]})
     fmt: dict = {"type": "image", "mime_type": "image/png", "image_size": job.get("image_size", "2K")}
-    if kind != "upscale" and job.get("aspect_ratio"):
+    if job.get("aspect_ratio"):
         fmt["aspect_ratio"] = job["aspect_ratio"]
     background = job.get("background", "auto")
     # A decomposition must keep layer 0 opaque: "transparent" would strip the plate too.
-    if kind not in ("decompose", "upscale", "svg") and background != "auto":
+    if job["kind"] != "decompose" and background != "auto":
         fmt["background"] = background
-
-    gen: dict = {}
-    if kind == "upscale":
-        gen["image_config"] = {"task": "upscale"}
-    elif kind == "svg":
-        gen = {"image_config": {"task": "svg_layering"}, "thinking_level": job.get("thinking", "medium")}
-        fmt.pop("mime_type")
-    else:
-        gen["thinking_level"] = job.get("thinking", "high")
-
-    body = {"model": job.get("model", MODEL), "input": parts if len(parts) > 1 or kind == "upscale" else job["prompt"],
-            "response_format": fmt}
-    if gen:
-        body["generation_config"] = gen
-    return body
+    return {"model": GEMINI_MODEL, "input": parts if len(parts) > 1 else job["prompt"], "response_format": fmt,
+            "generation_config": {"thinking_level": "high"}}
 
 
 def parse_images(resp: dict) -> list[tuple[str, bytes]]:
@@ -101,6 +86,12 @@ def parse_images(resp: dict) -> list[tuple[str, bytes]]:
 def parse_text(resp: dict) -> str:
     return "\n".join(b.get("text", "") for s in resp.get("steps", []) if s.get("type") == "model_output"
                      for b in s.get("content", []) if b.get("type") == "text").strip()
+
+
+def check_model(reported: str | None) -> None:
+    """Google addresses the pinned id directly; if the response still names a model, it must be that one."""
+    if reported is not None and not is_nano_banana_3(str(reported), GEMINI_MODEL):
+        raise ProviderError(f"the response came from {str(reported)[:80]!r}, not {MODEL_NAME}; nothing was kept")
 
 
 def _post(url: str, body: dict, headers: dict) -> dict:
@@ -150,25 +141,17 @@ def run_interactions(job: dict, task_dir: Path) -> dict:
 # --- Vertex AI (generateContent) -------------------------------------------------------------
 
 def build_vertex_request(job: dict, task_dir: Path) -> dict:
-    kind = job["kind"]
     parts = [{"inlineData": {"mimeType": p["mime_type"], "data": p["data"]}}
              for p in (image_part(r) for r in _refs(job, task_dir))]
-    if kind != "upscale":
-        parts.append({"text": job["prompt"]})
+    parts.append({"text": job["prompt"]})
     image_config: dict = {"imageSize": job.get("image_size", "2K"),
                           "imageOutputOptions": {"mimeType": "image/png"}}
-    if kind != "upscale" and job.get("aspect_ratio"):
+    if job.get("aspect_ratio"):
         image_config["aspectRatio"] = job["aspect_ratio"]
-    if kind not in ("decompose", "upscale", "svg") and job.get("background", "auto") != "auto":
+    if job["kind"] != "decompose" and job.get("background", "auto") != "auto":
         image_config["background"] = job["background"].upper()
-    if kind == "upscale":
-        image_config["task"] = "UPSCALE"
-    if kind == "svg":
-        image_config["task"] = "SVG_LAYERING"
-        image_config.pop("imageOutputOptions")
-    cfg = {"responseModalities": ["TEXT", "IMAGE"], "imageConfig": image_config}
-    if kind not in ("upscale",):
-        cfg["thinkingConfig"] = {"thinkingLevel": "HIGH" if kind != "svg" else "MEDIUM", "includeThoughts": False}
+    cfg = {"responseModalities": ["TEXT", "IMAGE"], "imageConfig": image_config,
+           "thinkingConfig": {"thinkingLevel": "HIGH", "includeThoughts": False}}
     return {"contents": [{"role": "user", "parts": parts}], "generationConfig": cfg}
 
 
@@ -217,7 +200,7 @@ def run_vertex(job: dict, task_dir: Path) -> dict:
                          capture_output=True, text=True, timeout=60)
     if tok.returncode != 0:
         raise ProviderError("No Vertex credentials: run `gcloud auth application-default login`.")
-    url = VERTEX_URL.format(project=project, model=job.get("model", MODEL))
+    url = VERTEX_URL.format(project=project, model=GEMINI_MODEL)
     body = build_vertex_request(job, task_dir)
     return _with_retries(lambda: _post(url, body, {"Authorization": f"Bearer {tok.stdout.strip()}"}))
 
@@ -225,9 +208,11 @@ def run_vertex(job: dict, task_dir: Path) -> dict:
 def run(job: dict, task_dir: Path, backend: str = "gemini") -> list[tuple[str, bytes]]:
     if backend == "vertex":
         resp = run_vertex(job, task_dir)
+        check_model(resp.get("modelVersion"))
         images = parse_vertex_images(resp)
     else:
         resp = run_interactions(job, task_dir)
+        check_model(resp.get("model"))
         images = parse_images(resp)
     if not images:
         note = parse_text(resp) if backend != "vertex" else ""
