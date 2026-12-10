@@ -47,6 +47,19 @@ class Prompts(unittest.TestCase):
                     plan.validate({**helpers.PLAN, "safe_area": area}, Path(d))
             plan.validate({**helpers.PLAN, "safe_area": [0.5, 0.1, 0.45, 0.8]}, Path(d))
 
+    def test_depth_photo_from_a_brief(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = {"kind": "depth-photo", "name": "cafe", "aspect_ratio": "3:2", "brief": "a sunlit cafe corner"}
+            plan.validate(p, Path(d))
+            (Path(d) / "plan.json").write_text(json.dumps(p))
+            built = plan.build(Path(d))
+            self.assertEqual([j["id"] for j in built["jobs"]], ["source", "depth"])
+            jobs_ = json.loads((Path(d) / "jobs.json").read_text())["jobs"]
+            self.assertEqual(jobs_[1]["depends_on"], ["source"])
+            self.assertIn("recession", jobs_[0]["prompt"])
+            with self.assertRaises(plan.PlanError):
+                plan.validate({"kind": "depth-photo", "name": "x"}, Path(d))
+
     def test_style_block_uses_palette(self):
         s = plan.style_block({"style": {"brief": "soft clay 3D", "palette": ["#112233"], "palette_ref": "refs/palette.png"}})
         self.assertIn("#112233", s)
