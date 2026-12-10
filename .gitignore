@@ -1,9 +1,27 @@
-__pycache__/
-*.py[cod]
-*.pyo
+# OS / editors
 .DS_Store
 Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Generated work
+parallax-tasks/
 25d-tasks/
-output/
+.e2e/
+.playwright-mcp/
 *.mp4
 *.log
+
+# Local agent settings
+.claude/settings.local.json

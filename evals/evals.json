@@ -1,0 +1,35 @@
+{
+  "skill_name": "web-parallax-studio",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Our Next.js landing page needs a parallax hero: a lighthouse on a cliff at dawn, in our brand style. It should follow the mouse and the headline sits on the left.",
+      "expected_output": "Runs doctor and respects ask_user; init + analyze on the project; plan.json is a scene with an opaque plate and 3-5 far-to-near layers, image_size 4K, copy_space on the left, palette hexes from design_context; QA run and looked at; export into public/parallax/<name> with --react and runtime in the suggested folder; hero component uses fit=cover and priority; browser check at two pointer positions, 360 px and reduced motion.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "Split this illustration into depth layers and make it react to scroll. (attached: forest.png)",
+      "expected_output": "init with --image; layers describe real planes and the plate inpaints what they remove; verify then stabilize when drift is reported; export; runtime inputs include scroll; no layer edge visible while scrolling.",
+      "files": ["evals/files/forest.png"]
+    },
+    {
+      "id": 3,
+      "prompt": "Generate five floating 3D props for the pricing section that match our palette, and two flat icons for the buttons.",
+      "expected_output": "elements plan: props with place, z and gentle motion; icons with vector svg and flat colour prompts; style from design_context; SVG kept only when fidelity passes; INTEGRATION.md offers the Floating pattern when the project uses Motion.",
+      "files": []
+    },
+    {
+      "id": 4,
+      "prompt": "Make our robot mascot turn as the cursor moves across the product card.",
+      "expected_output": "turntable plan with 7 views within +-35 degrees; front view generated first and referenced by the others; verify checks scale consistency; export frames mode; runtime pointer-scope element.",
+      "files": []
+    },
+    {
+      "id": 5,
+      "prompt": "I don't have an API key, but Antigravity is installed. Make a parallax background for the about page.",
+      "expected_output": "doctor reports agy and asks the user whether to use the Antigravity route or add a key; with the agy or manual route uses per-layer jobs and collect; never asks for the key in chat.",
+      "files": []
+    }
+  ]
+}

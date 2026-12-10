@@ -1,0 +1,204 @@
+"""Nano Banana 3 over the Gemini API Interactions endpoint (AI Studio key) or Vertex AI.
+
+Dependency-free (urllib). The key is read from the environment and never printed.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shutil
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+MODEL = os.environ.get("WPS_GEMINI_MODEL", "gemini-nano-banana-3")
+INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
+API_REVISION = "2026-05-20"
+VERTEX_URL = ("https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/"
+              "publishers/google/models/{model}:generateContent")
+TIMEOUT_S = 900
+KEY_VARS = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
+
+
+class ProviderError(RuntimeError):
+    def __init__(self, message: str, *, status: int | None = None, retryable: bool = False, quota: bool = False):
+        super().__init__(message)
+        self.status, self.retryable, self.quota = status, retryable, quota
+
+
+def api_key() -> str | None:
+    for name in KEY_VARS:
+        if os.environ.get(name):
+            return os.environ[name]
+    return None
+
+
+def _mime(path: Path) -> str:
+    return {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+            ".heic": "image/heic", ".heif": "image/heif"}.get(path.suffix.lower(), "image/png")
+
+
+def image_part(path: Path) -> dict:
+    return {"type": "image", "mime_type": _mime(path), "data": base64.b64encode(Path(path).read_bytes()).decode()}
+
+
+def build_request(job: dict, task_dir: Path) -> dict:
+    """Interactions API body for one job. Pure function, unit-tested."""
+    kind = job["kind"]
+    parts = [image_part(task_dir / r) for r in job.get("refs", [])]
+    if kind != "upscale":
+        parts.append({"type": "text", "text": job["prompt"]})
+
+    fmt: dict = {"type": "image", "mime_type": "image/png", "image_size": job.get("image_size", "2K")}
+    if kind != "upscale" and job.get("aspect_ratio"):
+        fmt["aspect_ratio"] = job["aspect_ratio"]
+    background = job.get("background", "auto")
+    # A decomposition must keep layer 0 opaque: "transparent" would strip the plate too.
+    if kind not in ("decompose", "upscale", "svg") and background != "auto":
+        fmt["background"] = background
+
+    gen: dict = {}
+    if kind == "upscale":
+        gen["image_config"] = {"task": "upscale"}
+    elif kind == "svg":
+        gen = {"image_config": {"task": "svg_layering"}, "thinking_level": job.get("thinking", "medium")}
+        fmt.pop("mime_type")
+    else:
+        gen["thinking_level"] = job.get("thinking", "high")
+
+    body = {"model": job.get("model", MODEL), "input": parts if len(parts) > 1 or kind == "upscale" else job["prompt"],
+            "response_format": fmt}
+    if gen:
+        body["generation_config"] = gen
+    return body
+
+
+def parse_images(resp: dict) -> list[tuple[str, bytes]]:
+    """(mime_type, bytes) of every final image, in returned (z) order. Thought images are skipped."""
+    out = []
+    for step in resp.get("steps", []):
+        if step.get("type") != "model_output":
+            continue
+        for block in step.get("content", []):
+            if block.get("type") == "image" and block.get("data"):
+                out.append((block.get("mime_type", "image/png"), base64.b64decode(block["data"])))
+    return out
+
+
+def parse_text(resp: dict) -> str:
+    return "\n".join(b.get("text", "") for s in resp.get("steps", []) if s.get("type") == "model_output"
+                     for b in s.get("content", []) if b.get("type") == "text").strip()
+
+
+def _post(url: str, body: dict, headers: dict) -> dict:
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:800]
+        raise ProviderError(f"HTTP {e.code}: {detail}", status=e.code,
+                            retryable=e.code in (500, 502, 503, 504), quota=e.code == 429) from None
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise ProviderError(f"network: {e}", retryable=True) from None
+
+
+def _with_retries(call, attempts: int = 3):
+    for i in range(attempts):
+        try:
+            return call()
+        except ProviderError as e:
+            if not e.retryable or i == attempts - 1:
+                raise
+            time.sleep(10 * (i + 1))
+
+
+def run_interactions(job: dict, task_dir: Path) -> dict:
+    key = api_key()
+    if not key:
+        raise ProviderError("No GEMINI_API_KEY / GOOGLE_API_KEY in the environment.")
+    body = build_request(job, task_dir)
+    return _with_retries(lambda: _post(INTERACTIONS_URL, body, {"x-goog-api-key": key, "Api-Revision": API_REVISION}))
+
+
+# --- Vertex AI (generateContent) -------------------------------------------------------------
+
+def build_vertex_request(job: dict, task_dir: Path) -> dict:
+    kind = job["kind"]
+    parts = [{"inlineData": {"mimeType": p["mime_type"], "data": p["data"]}}
+             for p in (image_part(task_dir / r) for r in job.get("refs", []))]
+    if kind != "upscale":
+        parts.append({"text": job["prompt"]})
+    image_config: dict = {"imageSize": job.get("image_size", "2K"),
+                          "imageOutputOptions": {"mimeType": "image/png"}}
+    if kind != "upscale" and job.get("aspect_ratio"):
+        image_config["aspectRatio"] = job["aspect_ratio"]
+    if kind not in ("decompose", "upscale", "svg") and job.get("background", "auto") != "auto":
+        image_config["background"] = job["background"].upper()
+    if kind == "upscale":
+        image_config["task"] = "UPSCALE"
+    if kind == "svg":
+        image_config["task"] = "SVG_LAYERING"
+        image_config.pop("imageOutputOptions")
+    cfg = {"responseModalities": ["TEXT", "IMAGE"], "imageConfig": image_config}
+    if kind not in ("upscale",):
+        cfg["thinkingConfig"] = {"thinkingLevel": "HIGH" if kind != "svg" else "MEDIUM", "includeThoughts": False}
+    return {"contents": [{"role": "user", "parts": parts}], "generationConfig": cfg}
+
+
+def parse_vertex_images(resp: dict) -> list[tuple[str, bytes]]:
+    out = []
+    for cand in resp.get("candidates", [])[:1]:
+        for part in cand.get("content", {}).get("parts", []):
+            if part.get("thought"):
+                continue
+            if "inlineData" in part:
+                out.append((part["inlineData"].get("mimeType", "image/png"), base64.b64decode(part["inlineData"]["data"])))
+            elif "fileData" in part:
+                out.append((part["fileData"].get("mimeType", "image/png"), _gcs_download(part["fileData"]["fileUri"])))
+    return out
+
+
+def _gcloud() -> str:
+    exe = shutil.which("gcloud") or shutil.which("gcloud.cmd")
+    if not exe:
+        raise ProviderError("gcloud CLI not found; Vertex needs `gcloud auth application-default login`.")
+    return exe
+
+
+def _gcs_download(uri: str) -> bytes:
+    r = subprocess.run([_gcloud(), "storage", "cat", uri], capture_output=True, timeout=300)
+    if r.returncode != 0:
+        raise ProviderError(f"Cannot read {uri}: {r.stderr.decode(errors='replace')[:300]}")
+    return r.stdout
+
+
+def run_vertex(job: dict, task_dir: Path) -> dict:
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT")
+    if not project:
+        raise ProviderError("Set GOOGLE_CLOUD_PROJECT for Vertex AI.")
+    tok = subprocess.run([_gcloud(), "auth", "application-default", "print-access-token"],
+                         capture_output=True, text=True, timeout=60)
+    if tok.returncode != 0:
+        raise ProviderError("No Vertex credentials: run `gcloud auth application-default login`.")
+    url = VERTEX_URL.format(project=project, model=job.get("model", MODEL))
+    body = build_vertex_request(job, task_dir)
+    return _with_retries(lambda: _post(url, body, {"Authorization": f"Bearer {tok.stdout.strip()}"}))
+
+
+def run(job: dict, task_dir: Path, backend: str = "gemini") -> list[tuple[str, bytes]]:
+    if backend == "vertex":
+        resp = run_vertex(job, task_dir)
+        images = parse_vertex_images(resp)
+    else:
+        resp = run_interactions(job, task_dir)
+        images = parse_images(resp)
+    if not images:
+        note = parse_text(resp) if backend != "vertex" else ""
+        raise ProviderError(f"The model returned no image. {note[:400]}".strip())
+    return images

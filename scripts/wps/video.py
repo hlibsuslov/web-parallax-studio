@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Universal JSON-driven 60fps true-3D-perspective 2.5D parallax MP4 renderer."""
+"""60fps true-perspective 2.5D parallax MP4 renderer (from upstream banana3-25d-parallax by @maobao_ai).
+
+Reads scene_config.json in the task folder; layers resolve against <task>/layers/. See references/video.md.
+"""
 
 from __future__ import annotations
 
-import argparse
 import json
 import math
 import subprocess
@@ -270,13 +272,3 @@ def render_from_config(cfg_path: Path) -> None:
         "qa_keyframes": str(qa_sheet),
     }, ensure_ascii=False, indent=2))
 
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Render 60fps 2.5D parallax MP4 from scene_config.json.")
-    parser.add_argument("--config", required=True, help="Path to scene_config.json")
-    args = parser.parse_args()
-    render_from_config(Path(args.config).expanduser().resolve())
-
-
-if __name__ == "__main__":
-    main()

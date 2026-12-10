@@ -1,96 +1,79 @@
-# banana3-25d-parallax
+# web-parallax-studio
 
-**简体中文** | [English](README_en.md)
+An Agent Skill that turns a brief or an image into depth assets a website can ship: parallax hero scenes
+split into pixel-aligned RGBA layers, floating 3D-look elements, turntable objects that turn with the
+pointer, and depth-map photos. Generated with Google's Nano Banana 3, matched to the project's existing
+design, optimised to AVIF/WebP/SVG, and wired in with a dependency-free `<parallax-scene>` web component
+that reacts to the pointer, scroll and device tilt.
 
-> **一张静态平面图 → 并行原生 RGBA 拆层 → 60fps 真实 3D 视差短视频（零 AI 变形）**  
-> Turn ONE flat image into a 60fps 2.5D parallax reel using Nano Banana 3 native RGBA layer decomposition.
+Works with Claude Code, Codex CLI, Google Antigravity and any runner of `SKILL.md` skills.
 
-![2.5D 宣传效果预览](assets/showcase_promo.png)
+## What it does
 
-![5层原生RGBA拆图与回叠校验](assets/showcase_layers.png)
+- **Picks the image route you already have.** Inside Antigravity it uses the built-in generator (your plan
+  quota). Elsewhere: Gemini API or Vertex AI (highest quality, native one-call layer decomposition, up to
+  8K), the Antigravity CLI, Codex's image generation, or a manual hand-off with copy-paste prompts. When a
+  free and a paid route compete, it asks.
+- **Reads your design.** CSS variables, Tailwind v3/v4 themes, shadcn, oklch/hsl colours converted to hex,
+  fonts, dark mode, and your existing illustrations as style references; a palette swatch goes to the model.
+- **Plans depth like a compositor.** One layer per real depth plane, an inpainted background plate,
+  hidden parts completed so layers can move apart, invariant prompt text added by code.
+- **Checks its own output.** Real alpha (keys out flat backgrounds, rejects painted checkerboards),
+  alignment drift against the original, re-composite error, contact sheets for a visual check, and a
+  `stabilize` pass that locks layers back to the source pixels.
+- **Exports for the web.** Trimmed layers with recorded boxes, halo-free edge bleed, AVIF 4:4:4 + WebP at
+  responsive widths, a poster with a blurred placeholder for LCP, a depth map, faithful SVG for flat
+  elements, and an `INTEGRATION.md` with code for your framework.
+- **Runs in any frontend.** `<parallax-scene>`: layers (CSS transforms), depth (WebGL steep parallax),
+  frames (turntable); pointer, tilt, scroll, dolly zoom, 3D card tilt with pop-out, idle float; respects
+  `prefers-reduced-motion`, pauses off-screen, SSR-safe, React wrapper included.
 
----
+## Install
 
-## 核心功能
-
-* **智能动态分层（3~6 层）**：先分析画面的物理景深与避坑点（外边框、水印、地面倒影、静态雨丝、前景缺口顺序），按画面结构动态决定最优层数，不硬凑层数。
-* **分批并发直出原生真透明 PNG（最多 3 路防风控）**：按**最多 3 路并发**分批调用 Antigravity 内置 `Nano Banana 3`（`image-generator`），前批完成后再启下一批，避免高并发触发限流风控；无需绿幕抠图，直接输出 4 通道原生 RGBA PNG 并自动补全被遮挡背景。
-* **强制留存提示词**：每次任务自动生成 `prompts.md` 与 `prompts.json`（含网页端一键拆层 + 逐层单拆提示词），配额受限时可直接去网页端补齐无缝续跑。
-* **60fps 真实透视投影渲染**：内置基于 `OpenCV` + `FFmpeg` 的 3D 摄像机投影渲染器，支持自定义 Z 轴景深、独立微动（悬浮/摇曳/旋涡缓转）与 3D 氛围特效（萤火、星尘、飘雨），像素 100% 锁定原画不崩坏。
-* **独立时间戳目录管理**：每个任务自动按 `YYYYMMDD_HHMMSS` 建独立目录，素材、提示词、QA 验收图与成片清晰归档。
-
----
-
-## 环境要求
-
-1. **Agent 环境**：[Google Antigravity](https://antigravity.google/)（已内置 `Nano Banana 3` 图像编辑能力，也可搭配支持 Agent Skills 的工具使用）
-2. **Python 3.10+** 及依赖：
-   ```bash
-   pip install -r requirements.txt
-   ```
-   *(依赖：`pillow`、`numpy`、`opencv-python`)*
-3. **FFmpeg**：需安装并加入系统 `PATH`（用于 H.264 60fps MP4 编码）
-
----
-
-## 安装方式
-
-### 方式 1：Antigravity 全局安装（推荐，所有项目生效）
-
-**Windows (PowerShell):**
-```powershell
-git clone https://github.com/maobao-ai/banana3-25d-parallax.git "$env:USERPROFILE\.gemini\config\skills\banana3-25d-parallax"
-pip install -r "$env:USERPROFILE\.gemini\config\skills\banana3-25d-parallax\requirements.txt"
-```
-
-**macOS / Linux:**
 ```bash
-git clone https://github.com/maobao-ai/banana3-25d-parallax.git ~/.gemini/config/skills/banana3-25d-parallax
-pip install -r ~/.gemini/config/skills/banana3-25d-parallax/requirements.txt
+# Claude Code
+git clone https://github.com/hlibsuslov/web-parallax-studio ~/.claude/skills/web-parallax-studio
+# Codex CLI
+git clone https://github.com/hlibsuslov/web-parallax-studio ~/.codex/skills/web-parallax-studio
+# Antigravity (global; or <workspace>/.agents/skills/)
+git clone https://github.com/hlibsuslov/web-parallax-studio ~/.gemini/config/skills/web-parallax-studio
+
+pip install -r <skill folder>/requirements.txt
 ```
 
-### 方式 2：单项目工作区安装
+Python 3.10+. Optional: `GEMINI_API_KEY` (paid tier) for the API route, Node for `svgo`, `opencv-python`
+and `ffmpeg` for MP4 output.
+
+## Use
+
+Ask your agent, for example:
+
+- "Make a parallax hero for our landing page: a lighthouse at dawn in our brand style."
+- "Split this illustration into depth layers and make it follow the mouse."
+- "Generate five floating 3D props for the pricing section that match our palette."
+- "Make our mascot turn as the cursor moves."
+
+The agent runs `scripts/wps.py` step by step (`doctor`, `init`, `analyze`, `plan`, `run`/`collect`,
+`verify`, `stabilize`, `export`, `preview`) and checks the result in a browser.
+
+## Runtime only
+
+```html
+<script type="module" src="/parallax-scene.js"></script>
+<parallax-scene src="/parallax/home-hero/scene.json" inputs="pointer tilt" fit="cover" priority></parallax-scene>
+```
+
+Attributes are typed in `runtime/parallax-scene.d.ts`.
+
+## Development
+
 ```bash
-git clone https://github.com/maobao-ai/banana3-25d-parallax.git .agents/skills/banana3-25d-parallax
+py -3 -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt
+.venv/Scripts/python -m unittest discover -s tests
 ```
 
----
+## Credits
 
-## 使用方法
-
-安装完成后，在 Antigravity 对话框里**直接拖入一张图**，发一句话即可：
-
-```text
-用 banana3-25d-parallax 把这张图做成 2.5D 视频
-```
-
-Agent 会自动执行完整流水线：
-1. 自动创建 `./25d-tasks/YYYYMMDD_HHMMSS/` 并裁去纯色外灰边；
-2. 分析最佳景深分层方案并写入 `prompts.md` / `prompts.json`；
-3. 分批调用 Nano Banana 3（每次最多 3 路并发，其余排队等待）拆出所有原生透明 RGBA 图层；
-4. 自动校验 Alpha 通道并生成回叠对比图 `qa/qa_layers_composite.png`；
-5. 生成 `scene_config.json` 并渲染 `output/parallax_25d_60fps.mp4` + 关键帧验收图。
-
----
-
-## 产物目录结构
-
-```text
-25d-tasks/20261210_002600/
-├── original_raw.jpg          # 原始图片备份
-├── original_clean.png        # 自动去边框后的底图
-├── prompts.md                # 中文分析 + 网页端/逐层英文提示词
-├── prompts.json              # 结构化分层配置
-├── scene_config.json         # 3D 摄像机、Z轴深度、微动与粒子参数
-├── layers/                   # L1.png .. LN.png（原生真透明 RGBA）
-├── qa/                       # 图层回叠校验图 + 视频4帧验收图
-└── output/
-    └── parallax_25d_60fps.mp4
-```
-
----
-
-## Author
-
-* X (Twitter): [@maobao_ai](https://x.com/maobao_ai)
-* License: [MIT](LICENSE)
+Forked from [banana3-25d-parallax](https://github.com/maobao-ai/banana3-25d-parallax) by
+[@maobao_ai](https://x.com/maobao_ai) (MIT): the original depth-layering workflow, border crop, layer QA
+and the 60 fps MP4 renderer, which lives on as `wps.py video`. MIT licensed, see [LICENSE](LICENSE).

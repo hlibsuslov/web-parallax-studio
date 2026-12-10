@@ -1,115 +1,161 @@
 ---
-name: banana3-25d-parallax
+name: web-parallax-studio
 description: >-
-  End-to-end 2.5D parallax video production workflow from a single flat image
-  using Antigravity's built-in Nano Banana 3 (`image-generator`) with
-  rate-limit-safe batched concurrency (max 3 concurrent calls). Creates an
-  isolated `YYYYMMDD_HHMMSS` working directory per task, dynamically analyzes
-  visual depth planes (3-6 layers) and VFX pitfalls, saves full layer prompts
-  (`prompts.md` and `prompts.json`), splits layers in batches of up to 3 as
-  native 4-channel RGBA PNGs, verifies alignment/alpha channels, and renders a
-  60fps true-perspective 2.5D MP4 video with custom micro-motion and atmospheric
-  FX. Use whenever the user sends an image and asks to analyze how to split
-  layers, decompose with Nano Banana 3, or turn one flat image into a 2.5D
-  parallax video.
+  Generates web-ready depth assets with Nano Banana 3 and ships them into a frontend project:
+  parallax hero scenes split into pixel-aligned RGBA layers, floating 3D-look elements, turntable
+  objects that turn with the pointer, depth-map photos, exported as responsive AVIF/WebP or traced
+  SVG, plus a dependency-free <parallax-scene> runtime driven by pointer, scroll and device tilt.
+  Matches the project's existing design (tokens, palette, fonts, imagery) and picks the image route
+  the user has: Antigravity, Gemini API, Vertex, Codex or a manual hand-off. Use when someone wants
+  parallax, 2.5D, layered or mouse-reactive visuals, 3D-style decorative elements or illustrations
+  for a site, to split an image into depth layers, or a 2.5D parallax video from one image.
 ---
 
-# Banana 3 → 2.5D Parallax Video Skill
+# Web Parallax Studio
 
-Turn ONE flat illustration or photo into a studio-grade, zero-AI-morphing **60fps 2.5D parallax MP4** using parallel native RGBA layer decomposition via Antigravity's built-in `image-generator` (`gemini-nano-banana-3`).
+Turn a brief or an image into depth assets a frontend can ship: layers, cut-outs, views or a depth
+map, optimised and wired into the page with the bundled runtime. Every image goes through one
+**route** (the generator), every scene through a **plan** the agent writes, and every result through
+**QA** before it reaches the project.
 
-Every run gets its own timestamped directory named **`YYYYMMDD_HHMMSS`** (e.g. `20261209_235512`), preserves all generated prompts, verifies every RGBA alpha channel, and renders a verified 60fps seamless-loop MP4.
+`<SKILL>` below is the folder holding this file. Run scripts with the project's Python 3.10+
+(`py -3` on Windows). Every command prints one JSON object; read it before the next step.
+First run in a session: `pip install -r <SKILL>/requirements.txt` if `doctor` reports missing modules.
 
-## Directory Convention
-
-Default task root (override with `--base-dir` if the user specifies another directory):
-`./25d-tasks/YYYYMMDD_HHMMSS/`
-
-```text
-YYYYMMDD_HHMMSS/
-├── original_raw.<ext>        # Exact user-supplied source image
-├── original_clean.png        # Auto-cropped borderless artwork (used for splitting)
-├── prompts.md                # Saved depth analysis + One-Shot & Per-Layer English prompts
-├── prompts.json              # Machine-readable prompt & layer specification
-├── scene_config.json         # Z-depths, painter order, micro-motion, camera & FX config
-├── layers/                   # L1.png .. LN.png (L1 opaque plate; L2..LN native RGBA PNGs)
-├── qa/                       # qa_layers_composite.png & qa_video_keyframes.png
-└── output/                   # parallax_25d_60fps.mp4
-```
-
-## Workflow
-
-*(Below, `<SKILL_DIR>` refers to the folder containing this `SKILL.md`.)*
-
-### Step 1 — Initialize Timestamped Workspace & Inspect Image
-Run [init_task.py](./scripts/init_task.py) on the user's uploaded image:
+## 1. Pick the route
 
 ```bash
-python "<SKILL_DIR>/scripts/init_task.py" --image "<path-to-uploaded-image>" --base-dir "./25d-tasks"
+python <SKILL>/scripts/wps.py doctor
 ```
 
-This prints JSON containing `task_dir`, `clean_image`, `cropped_size`, and `aspect_ratio` (`9:16`, `16:9`, `3:4`, `4:3`, `2:3`, `3:2`, or `1:1`).
-- Always inspect the uploaded image visually and check if `init_task.py` detected and trimmed a solid outer frame/border.
+- `ask_user` not null: ask the user exactly that question and wait. It is their call when a free
+  plan route (Antigravity) competes with a paid API, or when no route is configured.
+- `ask_user` null: use `recommended`.
+- Keys stay in the environment. Ask the user to set `GEMINI_API_KEY` themselves; never ask them to
+  paste a key into the chat, and never print one.
 
-### Step 2 — Dynamic Depth Analysis & Prompt Saving (Mandatory!)
-Read [prompting-and-depth-guide.md](./references/prompting-and-depth-guide.md) when planning complex scenes (water reflections, static painted rain, watermarks, overlapping cutout notches).
+Routes, their limits and how each one is driven: [references/providers.md](references/providers.md).
+Done when: one route is chosen and, if the user was asked, they answered.
 
-1. **Inspect the image first and decide the optimal layer count dynamically (typically 3 to 6 layers — NEVER hardcode 5 layers!)**:
-   - Let the artwork's real spatial planes dictate `N`:
-     - **3 layers**: clean minimal scenes / portraits with background + hero subject + subtle foreground frame or floating elements.
-     - **4 layers**: classic far horizon + midground environment + hero subject + near framing prop.
-     - **5–6 layers**: rich multi-plane landscapes with independent living micro-elements (fairies, seagulls, soot sprites, butterflies, wind-chimes, overhanging foliage + bottom wildflowers).
-   - Never artificially split one flat surface just to pad layer count, and never merge two elements that sit at very different Z-depths.
-   - **L1 (Opaque Background Plate)**: Far sky/forest/sea/walls with ALL foreground subjects, props, watermarks, and distracting subject reflections removed and seamlessly inpainted.
-   - **L2..LN (Native RGBA Transparent PNGs)**: Each distinct physical depth plane ordered cleanly from far to near.
-2. **Always save BOTH files inside `task_dir` BEFORE calling `image-generator`:**
-   - `prompts.md`: Clear depth breakdown table + copy-paste-ready **One-Shot Multi-Layer Web Prompt** + **Per-Layer Individual Prompts** (so the user can reuse or run them on Gemini Web / AI Studio anytime).
-   - `prompts.json`: Structured list of layers with `id`, `name`, `role`, `z`, `prompt`.
+## 2. Decide what to make
 
-### Step 3 — Rate-Limited Parallel Layer Extraction with Nano Banana 3 (Max 3 Concurrent)
-Antigravity's built-in `image-generator` (`gemini-nano-banana-3`) outputs **1 file per call**, and automatically writes a **true 4-channel RGBA `.png`** whenever transparency is produced.
+| Kind | Use for | Result |
+|---|---|---|
+| `scene` | Hero or section backdrop with real depth; from the user's image or a brief | Plate + 1-6 RGBA layers, `<parallax-scene>` in `layers` or `depth` mode |
+| `elements` | Floating objects, 3D-look icons, stickers, decorative props, product cut-outs | Trimmed cut-outs (SVG when flat), optional placed overlay scene |
+| `turntable` | A product or mascot that turns as the pointer moves | 5-9 views at set yaw angles, `frames` mode |
+| `depth-photo` | A photo that must stay untouched, with a subtle 3D shift | Depth map + photo, WebGL `depth` mode |
+| video | A 2.5D MP4 for social or a hero fallback | See [references/video.md](references/video.md) |
 
-**STRICT CONCURRENCY CAP — MAX 3 CONCURRENT CALLS:**
-- **NEVER run more than 3 `invoke_subagent` (`TypeName: "image-generator"`) calls simultaneously**, to avoid triggering API rate limits or risk-control throttling.
-- Split all planned layers into sequential batches of **at most 3 layers**, and **wait for the current batch to finish completely** before launching the next batch:
-  - 3 layers → Batch 1: `L1, L2, L3`
-  - 4 layers → Batch 1: `L1, L2, L3` → *(wait for all 3 to complete)* → Batch 2: `L4`
-  - 5 layers → Batch 1: `L1, L2, L3` → *(wait for all 3 to complete)* → Batch 2: `L4, L5`
-  - 6 layers → Batch 1: `L1, L2, L3` → *(wait for all 3 to complete)* → Batch 2: `L4, L5, L6`
-- Pass `clean_image` as the reference image and the exact `aspect_ratio` reported by `init_task.py`.
-- **CRITICAL RULE — NEVER mention green screen (`#00FF00`) or solid-color fallback in the prompt!** Request strictly:
-  `Output a PNG with a 100% true transparent alpha background (no solid color fill, no white background, no black background, no checkerboard pattern).`
-- Enforce pixel-locked alignment: `Preserve exact original framing, perspective, lighting, brushwork, and exact pixel coordinates—do not crop, zoom, pan, add borders, or shift any element.`
-- **Quota / Capacity Handling (Fail-Fast)**: If any subagent returns `HTTP 429 RESOURCE_EXHAUSTED` or `HTTP 503 UNAVAILABLE`, **immediately stop launching remaining batches** and do **not** retry in a loop. Save whatever layers succeeded into `layers/`, report the exact quota status clearly, and point the user to `<task_dir>/prompts.md` and `<task_dir>/layers/` so they can split remaining layers on the web and drop them into `layers/` to resume seamlessly.
+Pin down with the user only what you cannot infer: where it sits (full-bleed hero, card, section),
+what drives motion (pointer, scroll, tilt), and whether headline text overlays it.
+Done when: kind, kebab-case `name`, placement and inputs are fixed.
 
-### Step 4 — Collect, Verify Alpha Channels & Visual QA
-Once all layers are available, copy them into `<task_dir>/layers/` (`L1.png`, `L2.png`, ...) and run [verify_layers.py](./scripts/verify_layers.py):
+## 3. Read the project's design
 
 ```bash
-python "<SKILL_DIR>/scripts/verify_layers.py" --task-dir "<task_dir>"
+python <SKILL>/scripts/wps.py init --name <name> [--image <user image>] --base-dir ./parallax-tasks
+python <SKILL>/scripts/wps.py analyze --project . --task <task_dir>
 ```
 
-1. Confirm `L2..LN` have genuine `RGBA` mode with `alpha == 0` transparency.
-2. Visually inspect `<task_dir>/qa/qa_layers_composite.png` to confirm:
-   - The `Re-Composited` panel matches `original_clean.png` with zero misalignment or halos.
-   - Check **painter's order**: if a framing element has a cutout notch carved around the hero subject, place it **behind** the hero in `scene_config.json` so camera parallax never exposes a gap.
+`analyze` writes `design_context.json` (framework, Tailwind/shadcn, palette with light/dark hexes,
+fonts, radius, motion libraries, asset folders), `refs/palette.png` and up to four existing
+illustrations as `refs/style_*.png`. Open every file in `design_docs` and look at the style refs.
+Then write the style block of the plan as
+[references/design-analysis.md](references/design-analysis.md) describes.
+Outside a web project, skip `analyze` and take the style from the user.
+Done when: `style.brief` names medium, rendering, lighting, mood and palette hexes, and every
+chosen ref is one you looked at.
 
-### Step 5 — Author `scene_config.json` & Render 60fps 2.5D MP4
-Write `<task_dir>/scene_config.json` configuring:
-- **3D Depth Intensity Preset (`depth_intensity`: `low` / `medium` / `high` — DEFAULT: `high`)**:
-  - **`low`（低 · 克制微动）**：gentle editorial drift (`amp_x: 24`, `amp_y: 8`, `dolly_z: 36`, `yaw_deg: -0.9`, `base_zoom: 1.10`, `L1 blur_sigma: 0.6`). Best for grounded portraits with tight framing.
-  - **`medium`（中 · 平衡电影感）**：classic 2.5D depth (`amp_x: 44`, `amp_y: 14`, `dolly_z: 68`, `yaw_deg: -1.55`, `base_zoom: 1.14`, `L1 blur_sigma: 1.0`).
-  - **`high`（高 · 默认 · 强立体感）**：dramatic stereoscopic parallax (`amp_x: 68`, `amp_y: 22`, `dolly_z: 105`, `yaw_deg: -2.2`, `base_zoom: 1.22`, `L1 blur_sigma: 1.5`). Use `high` by default unless the user specifies `low` or `medium` (always ensure sufficient `base_zoom` so zero black edges ever pull into frame).
-- Output resolution (`1080×1920` for `9:16`, `1080×1620` for `2:3`, `1920×1080` for `16:9`, etc.), `fps: 60`, `duration: 8.0` (seamless loop), `focal_length`.
-- Per-layer `file`, `z` (larger Z = farther, slower parallax), `blur_sigma` (optical DOF on L1 only), and living micro-motion (`bob_x`, `bob_y`, `rot_deg`, `rot_pivot`, `alpha_pulse`).
-- Optional atmospheric FX (`embers`, `fairy_motes`, `stars`, `rain`, or `none`).
+## 4. Plan
 
-Run [render_25d_parallax.py](./scripts/render_25d_parallax.py):
+Write `<task_dir>/plan.json` ([references/plan-schema.md](references/plan-schema.md)), then:
 
 ```bash
-python "<SKILL_DIR>/scripts/render_25d_parallax.py" --config "<task_dir>/scene_config.json"
+python <SKILL>/scripts/wps.py plan --task <task_dir>
 ```
 
-### Step 6 — Visual Keyframe Inspection & Delivery
-1. Visually inspect `<task_dir>/qa/qa_video_keyframes.png` (`0.0s`, `2.0s`, `4.0s`, `6.0s`) to verify crisp 3D depth separation, zero black borders, and smooth micro-motion.
-2. Deliver links to `output/parallax_25d_60fps.mp4`, `prompts.md`, and the QA contact sheets.
+The plan is where quality is decided; [references/prompting.md](references/prompting.md) holds
+the depth rules. In short: one layer per real depth plane (3-6, never padded), ordered far to near
+with `z`; name what each layer holds and what the plate must inpaint; `image_size` 4K for full-bleed
+heroes, 2K for sections, cards and elements; `depth: true` for scenes. Code appends the invariant
+prompt text (pixel lock, true alpha, completion of hidden parts), so write content, not boilerplate.
+Done when: `plan` returns the job list and `prompts.md` exists.
+
+## 5. Generate
+
+- Scripted routes (`gemini`, `vertex`, `codex`, `agy`):
+  `python <SKILL>/scripts/wps.py run --task <task_dir> --provider <route>`.
+  A scene decomposes in one call; if the layer count comes back wrong, `run` falls back to one call
+  per layer by itself.
+- `antigravity-host`: you are inside Antigravity. For each pending job in `jobs.json` (scenes: the
+  `per-layer` route), ask the built-in image generator with the job's `prompt`, its `refs` attached
+  and its `aspect_ratio`, at most 3 calls at a time, and save each result to the job's `outputs`
+  path. Then run `collect`.
+- `manual`: hand the user `<task_dir>/prompts.md`; it says what to attach and where to save. When
+  they are back, run `collect`.
+
+```bash
+python <SKILL>/scripts/wps.py collect --task <task_dir>
+```
+
+`collect` and `run` normalise every file (PNG, RGBA, canvas size), key out a flat background when a
+generator ignored transparency, and reject a painted checkerboard.
+On a quota or capacity error, stop: keep what succeeded, tell the user which jobs remain and that
+`prompts.md` lets them finish on the web.
+Done when: the command returns `"ok": true`.
+
+## 6. QA
+
+```bash
+python <SKILL>/scripts/wps.py verify --task <task_dir>
+```
+
+Open the `qa_sheet` image and look at it: missing parts, halos, elements on the wrong layer, a plate
+still showing a removed subject. For scenes, `drift_mae` measures how far each layer strayed from
+the original; the plate always drifts a little because the model repaints it whole, so run
+`stabilize` (copies the original back wherever no layer covers it), then `verify` again. Regenerate a
+layer that stays misaligned (`run --only layer-L3 --force`), at most two rounds, then report what
+remains.
+Done when: `verify` returns `"ok": true` and you looked at the sheet yourself.
+
+## 7. Export and integrate
+
+```bash
+python <SKILL>/scripts/wps.py export --task <task_dir> \
+  --dest <public_dir>/parallax/<name> --runtime-dest <suggested_runtime_dir> [--react]
+```
+
+Use `profile.public_dir` and `profile.suggested_runtime_dir` from `design_context.json`; add
+`--react` for React/Next. Export trims every layer to its content box, bleeds edge colour into
+transparent pixels (no halos), writes AVIF + WebP at responsive widths, a poster with a blurred
+placeholder for the first paint, a depth map, and SVG where a flat element traces faithfully
+([references/asset-formats.md](references/asset-formats.md)).
+Export also writes `<task_dir>/web/INTEGRATION.md`: code for the project's framework with real URLs,
+the poster as a server-rendered child (the LCP image) and, for element sets, the `Floating` pattern.
+Choose the pattern for the slot and wire it in the way the project builds components:
+[references/web-integration.md](references/web-integration.md). Keep headlines and buttons as HTML
+over the scene, never baked into images.
+Done when: the component is in the page and the export's `total_kb` is reported.
+
+## 8. See it working
+
+Run `preview --task <task_dir>` and serve the printed folder, or open the project's dev server.
+In a browser tool: wait for `parallax-ready`, screenshot with the pointer at the far left and far
+right, at 360 px width, and with reduced motion emulated; read the console.
+Done when: the two pointer screenshots differ by depth (near layers move most), no layer edge or
+empty strip shows at any position, reduced motion holds still, and the console has no errors.
+
+## Gotchas
+
+- The plate must stay opaque: transparency on a decomposition makes layer 0 transparent too. The
+  scripts never send it; keep it out of hand-written prompts as well.
+- Ask Nano Banana for true alpha. A green-screen or solid fallback colour in the prompt makes it
+  paint that colour instead. Only the Codex route asks for a magenta key, by design.
+- A layer missing from the sheet usually means two depth planes were merged in one description;
+  split it in the plan rather than retrying the same prompt.
+- Strength above 0.05 tears thin foreground layers apart; 0.02-0.04 reads as depth, not motion.
+- iOS asks permission for tilt; the runtime requests it on the first tap on the scene.
+- The above-the-fold scene gets `priority` and its poster child; everything else `loading="lazy"`.
+- Idle float stops 5 s after the last interaction (WCAG 2.2.2); `idle="loop"` needs a visible pause
+  control calling `pause()`.
