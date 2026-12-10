@@ -14,7 +14,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from ..util import ref_file, safe_argv
+from ..util import SAFE_ID, ref_file, safe_argv
 from .gemini import ProviderError
 
 IMAGE_EXTS = {".png", ".webp", ".jpg", ".jpeg"}
@@ -90,6 +90,8 @@ def run_codex(job: dict, task_dir: Path) -> list[Path]:
 
 
 def run_agy(job: dict, task_dir: Path) -> list[Path]:
+    if not SAFE_ID.match(str(job.get("id", ""))):
+        raise ProviderError(f"unsafe job id: {job.get('id')!r}")
     exe = find_agy()
     if not exe:
         raise ProviderError("Antigravity CLI `agy` not found.")

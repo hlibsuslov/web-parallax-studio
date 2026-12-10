@@ -24,7 +24,8 @@ API_REVISION = "2026-05-20"
 VERTEX_URL = ("https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/"
               "publishers/google/models/{model}:generateContent")
 TIMEOUT_S = 900
-MAX_RESPONSE_BYTES = 512 * 1024 * 1024
+MAX_RESPONSE_BYTES = 256 * 1024 * 1024
+MAX_IMAGE_BYTES = 64 * 1024 * 1024
 KEY_VARS = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
 
 
@@ -109,10 +110,10 @@ def _post(url: str, body: dict, headers: dict) -> dict:
         with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
             raw = r.read(MAX_RESPONSE_BYTES + 1)
         if len(raw) > MAX_RESPONSE_BYTES:
-            raise ProviderError("response larger than 512 MB")
+            raise ProviderError("response larger than 256 MB")
         return json.loads(raw)
     except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")[:800]
+        detail = e.read(4096).decode("utf-8", "replace")[:800]
         raise ProviderError(f"HTTP {e.code}: {detail}", status=e.code,
                             retryable=e.code in (500, 502, 503, 504), quota=e.code == 429) from None
     except TimeoutError:
@@ -194,10 +195,18 @@ def _gcloud() -> str:
 def _gcs_download(uri: str) -> bytes:
     if not re.fullmatch(r"gs://[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+", uri):
         raise ProviderError(f"refusing unexpected file URI from the response: {uri[:120]}")
-    r = subprocess.run(safe_argv([_gcloud(), "storage", "cat", uri]), capture_output=True, timeout=300)
-    if r.returncode != 0:
-        raise ProviderError(f"Cannot read {uri}: {r.stderr.decode(errors='replace')[:300]}")
-    return r.stdout
+    proc = subprocess.Popen(safe_argv([_gcloud(), "storage", "cat", uri]), stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL)
+    data = b""
+    try:
+        data = proc.stdout.read(MAX_IMAGE_BYTES + 1)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=300)
+    if proc.returncode != 0 or len(data) > MAX_IMAGE_BYTES:
+        raise ProviderError(f"cannot read {uri} (exit {proc.returncode}, or larger than 64 MB)")
+    return data
 
 
 def run_vertex(job: dict, task_dir: Path) -> dict:

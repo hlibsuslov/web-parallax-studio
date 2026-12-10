@@ -60,7 +60,44 @@ class Fetch(unittest.TestCase):
                 openrouter._fetch_result(url)
 
 
+class Gates(unittest.TestCase):
+    def test_agy_needs_consent_in_the_library_too(self):
+        from wps import jobs
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ProviderError):
+                jobs.run(Path(d), "agy")
+
+    def test_parentheses_are_cmd_metacharacters(self):
+        with self.assertRaises(UnsafeInput):
+            safe_argv(["x.bat", "a(b)"])
+
+    def test_unsafe_job_id_for_agy(self):
+        from wps.providers import cli_agents
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(ProviderError, "unsafe job id"):
+                cli_agents.run_agy({"id": "../../x", "kind": "element", "prompt": "p", "outputs": ["a.png"]}, Path(d))
+
+
 class Preview(unittest.TestCase):
+    def test_titles_are_escaped(self):
+        html_out = preview.sections_for({"mode": "layers", "layers": [1], "structure": {"why": "<img src=x onerror=alert(1)>"}},
+                                        "a/scene.json")
+        self.assertNotIn("<img src=x", "".join(html_out))
+
+    def test_mirror_copies_only_listed_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d) / "task"
+            (t / "web").mkdir(parents=True)
+            exp = Path(d) / "public" / "parallax" / "ok"
+            exp.mkdir(parents=True)
+            (exp / "L1-640.webp").write_bytes(b"x")
+            (exp / "secret.env").write_text("KEY=1")
+            (exp / "scene.json").write_text(json.dumps({"mode": "layers", "layers": [{"srcset": {"webp": [{"url": "L1-640.webp"}]}}]}))
+            (t / "plan.json").write_text(json.dumps({"kind": "scene", "name": "ok"}))
+            (t / "web" / "last_export.json").write_text(json.dumps({"out_dir": str(exp)}))
+            preview.write(t)
+            self.assertEqual(sorted(p.name for p in (t / "web" / "ok").iterdir()), ["L1-640.webp", "scene.json"])
+
     def test_tampered_name_and_export_are_refused(self):
         with tempfile.TemporaryDirectory() as d:
             t = Path(d) / "task"

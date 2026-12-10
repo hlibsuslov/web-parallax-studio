@@ -1,6 +1,6 @@
 # web-parallax-studio
 
-Shared agent rules: `C:\Projects\AGENTS.md` (loaded globally).
+Notes for coding agents working on this repository.
 
 ## What this is
 A distributable Agent Skill (the repo root is the skill folder: `SKILL.md`, `scripts/`, `references/`,
@@ -14,6 +14,7 @@ urllib only. Runtime: one dependency-free ES module web component plus a React w
 - Dev setup: `py -3 -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt`
 - Tests: `.venv/Scripts/python -W ignore -m unittest discover -s tests`
 - Browser check: build a demo with `tests/helpers.py`, `wps.py preview`, serve `<task>/web`, open `preview.html`.
+- After each finished step: commit, and add a HANDOFF.md entry on top (Done / Next / Open questions / Who and when).
 
 ## Conventions
 - Everything shipped is English only.

@@ -12,7 +12,7 @@ from PIL import Image
 from . import imaging
 from .providers import cli_agents, gemini, openrouter
 from .providers.gemini import ProviderError
-from .util import read_json, save_rgba, write_json
+from .util import MAX_PIXELS, read_json, save_rgba, write_json
 
 # What each scripted provider can do with quality. The rest goes through another route.
 CAPABILITIES = {
@@ -69,7 +69,10 @@ def normalize(job: dict, img: Image.Image, task_dir: Path, out_rel: str) -> dict
 
 
 def _open(data: bytes | Path) -> Image.Image:
-    return Image.open(io.BytesIO(data) if isinstance(data, bytes) else data)
+    im = Image.open(io.BytesIO(data) if isinstance(data, bytes) else data)
+    if im.size[0] * im.size[1] > MAX_PIXELS:  # checked from the header, before any pixels are decoded
+        raise ProviderError(f"image of {im.size[0]}x{im.size[1]} exceeds the pixel budget")
+    return im
 
 
 def store(job: dict, produced: list, task_dir: Path) -> None:
@@ -127,7 +130,11 @@ def select(jobs: list[dict], provider: str, only: set[str] | None) -> list[dict]
     return chosen
 
 
-def run(task_dir: Path, provider: str, only: set[str] | None = None, force: bool = False) -> dict:
+def run(task_dir: Path, provider: str, only: set[str] | None = None, force: bool = False,
+        allow_agent_cli: bool = False) -> dict:
+    if provider == "agy" and not allow_agent_cli:
+        raise ProviderError("the agy route starts an unsandboxed Antigravity agent; it needs explicit consent "
+                            "(--allow-agent-cli)")
     data = read_json(task_dir / "jobs.json")
     jobs = data["jobs"]
     by_id = {j["id"]: j for j in jobs}
@@ -184,7 +191,7 @@ def collect(task_dir: Path) -> dict:
         try:
             notes = []
             for rel in job["outputs"]:
-                with Image.open(task_dir / rel) as im:
+                with _open(task_dir / rel) as im:
                     im.load()
                     res = normalize(job, im.copy(), task_dir, rel)
                 if not res["ok"]:

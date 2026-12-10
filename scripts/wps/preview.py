@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import html
 import os
 import shutil
 from pathlib import Path
 
 from .export import RUNTIME_DIR
+from .export import _referenced_files
 from .plan import SAFE_ID
 from .util import read_json
 
@@ -46,7 +48,8 @@ PAGE = """<!DOCTYPE html>
 def sections_for(scene: dict, rel: str) -> list[str]:
     def sec(title: str, attrs: str, cls: str = "") -> str:
         c = f' class="{cls}"' if cls else ""
-        return f'<section><h2>{title}</h2><parallax-scene{c} src="{rel}" {attrs}></parallax-scene></section>'
+        return (f'<section><h2>{html.escape(title)}</h2><parallax-scene{c} src="{html.escape(rel, quote=True)}" '
+                f'{attrs}></parallax-scene></section>')
 
     mode = scene["mode"]
     if mode == "depth" and not scene.get("layers"):
@@ -82,16 +85,23 @@ def write(task_dir: Path) -> dict:
                 raise SystemExit(f"last export {exported} holds no scene.json")
             # Exported into the project (--dest): mirror it here so one folder serves the preview.
             # Only a previous mirror of ours (a folder with scene.json directly in web/) is replaced.
+            if scene_dir in exported.parents or exported in scene_dir.parents:
+                raise SystemExit("export folder and preview folder must not contain each other")
             if scene_dir.exists():
                 if scene_dir.parent != web or scene_dir.is_symlink() or not (scene_dir / "scene.json").is_file():
                     raise SystemExit(f"refusing to replace {scene_dir}")
                 shutil.rmtree(scene_dir)
-            shutil.copytree(exported, scene_dir, symlinks=False)
+            scene_dir.mkdir()
+            listed = _referenced_files(read_json(exported / "scene.json")) | {"scene.json"}
+            for name in sorted(listed):
+                src = exported / name
+                if src.is_file() and not src.is_symlink() and src.parent == exported:
+                    shutil.copyfile(src, scene_dir / name)
     scene = read_json(scene_dir / "scene.json")
     shutil.copy2(RUNTIME_DIR / "parallax-scene.js", web / "parallax-scene.js")
     rel = os.path.relpath(scene_dir / "scene.json", web).replace("\\", "/")
     sections = sections_for(scene, rel)
     page = web / "preview.html"
-    page.write_text(PAGE.format(name=plan.get("name", "scene"), sections="\n".join(sections)), encoding="utf-8")
+    page.write_text(PAGE.format(name=html.escape(name), sections="\n".join(sections)), encoding="utf-8")
     return {"preview": str(page), "serve": f'python -m http.server 8765 --bind 127.0.0.1 --directory "{web}"',
             "url": "http://127.0.0.1:8765/preview.html", "ready_signal": 'document.body.dataset.ready === "1"'}

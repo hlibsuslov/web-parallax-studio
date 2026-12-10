@@ -24,7 +24,7 @@ COMPLETE_HIDDEN = ("Complete the parts of each element that are hidden behind ne
 KINDS = ("scene", "elements", "turntable", "depth-photo")
 
 
-SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+from .util import SAFE_ID  # noqa: E402  (shared with providers)
 
 
 class PlanError(ValueError):

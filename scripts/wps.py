@@ -75,11 +75,11 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     elif a.cmd == "run":
         from wps import jobs
-        if a.provider == "agy" and not a.allow_agent_cli:
-            emit({"ok": False, "error": "--provider agy starts an unsandboxed Antigravity agent with the job "
-                  "prompt; ask the user, then pass --allow-agent-cli"})
+        try:
+            res = jobs.run(task, a.provider, set(a.only.split(",")) if a.only else None, a.force, a.allow_agent_cli)
+        except jobs.ProviderError as e:
+            emit({"ok": False, "error": str(e)})
             return 2
-        res = jobs.run(task, a.provider, set(a.only.split(",")) if a.only else None, a.force)
     elif a.cmd == "collect":
         from wps import jobs
         res = jobs.collect(task)

@@ -118,8 +118,8 @@ Open the `qa_sheet` image and look at it: missing parts, halos, elements on the 
 still showing a removed subject. For scenes, `drift_mae` measures how far each layer strayed from
 the original; the plate always drifts a little because the model repaints it whole, so run
 `stabilize` (copies the original back wherever no layer covers it), then `verify` again. Regenerate a
-layer that stays misaligned (`run --only layer-L3 --force`), at most two rounds, then report what
-remains.
+layer that stays misaligned (`run --task <task_dir> --provider <route> --only layer-L3 --force`), at most
+two rounds, then report what remains.
 Done when: `verify` returns `"ok": true` and you looked at the sheet yourself.
 
 ## 7. Export and integrate
@@ -162,7 +162,8 @@ empty strip shows at any position, reduced motion holds still, and the console h
 - A layer missing from the sheet usually means two depth planes were merged in one description;
   split it in the plan rather than retrying the same prompt.
 - Strength above 0.05 tears thin foreground layers apart; 0.02-0.04 reads as depth, not motion.
-- iOS asks permission for tilt; the runtime requests it on the first tap on the scene.
+- iOS asks permission for tilt from a tap. The runtime asks on a tap on the scene; a scene behind
+  content needs a small control calling `requestTiltPermission()` (see `INTEGRATION.md`).
 - The above-the-fold scene gets `priority` and its poster child; everything else `loading="lazy"`.
 - Idle float stops 5 s after the last interaction (WCAG 2.2.2); `idle="loop"` needs a visible pause
   control calling `pause()`.

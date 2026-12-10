@@ -85,3 +85,16 @@ despill). Use it for `image` and `element` jobs; it cannot keep layers pixel-ali
 Point the user at the Gemini app (2K on paid plans, 1K free) or AI Studio. Either route of a scene
 works: the one-shot decomposition prompt, or one prompt per layer. `collect` validates whatever lands
 in the task folder.
+
+## Security model
+
+- Keys are read from the environment only, sent in request headers, and never printed, logged or written.
+- Paths from `plan.json` and `jobs.json` (ids, refs, outputs) must stay inside the task folder; ids are
+  restricted to `[A-Za-z0-9_-]`; reference files are size-capped and must not be symlinks.
+- Model responses: base64 is decoded strictly, responses and downloads are size-capped, images over
+  100 megapixels are refused before decoding, and result URLs are fetched only from OpenRouter's storage
+  hosts over https without redirects.
+- Subprocesses get argument lists, never a shell; Windows `.cmd`/`.bat` shims refuse cmd metacharacters.
+- `export` deletes only files its own previous `scene.json` listed; `preview` mirrors only listed files.
+- Residual risk, accepted: someone who can already write into the task folder can swap a reference file
+  for a symlink between the check and the read. That attacker controls the task anyway.

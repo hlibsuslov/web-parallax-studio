@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,9 @@ ASPECT_RATIOS = {
 IMAGE_SIZES = ("1K", "2K", "4K", "8K")
 ALPHA_EMPTY = 16  # alpha below this counts as empty (model leaves faint trace pixels)
 MAX_REF_BYTES = 20 * 1024 * 1024
-CMD_META = set('&|<>^%"!\n\r')
+CMD_META = set('&|<>^%"!()\n\r')
+SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+MAX_PIXELS = 100_000_000
 
 # 8K output is ~67 MP; anything far larger is a decompression bomb, not an image we asked for.
 Image.MAX_IMAGE_PIXELS = 100_000_000
