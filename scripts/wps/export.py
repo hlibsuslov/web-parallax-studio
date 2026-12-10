@@ -19,6 +19,7 @@ CANVAS_WIDTHS = (640, 1280, 1920, 2560, 3840)
 QUALITY = {"avif": {"quality": 72, "speed": 4, "subsampling": "4:4:4"},
            "webp": {"quality": 90, "method": 6, "alpha_quality": 100}}
 RUNTIME_DIR = Path(__file__).resolve().parents[2] / "runtime"
+SEAM_PCT_MAX = 0.5  # share of the connected surface that may open up in layers mode before it shows
 
 
 def to_image(arr: np.ndarray) -> Image.Image:
@@ -108,16 +109,24 @@ def export_scene(task_dir: Path, plan: dict, out: Path, depth_source: str) -> di
     layers = [load_rgba(f) for f in files]
     H, W = layers[0].shape[:2]
     zs = [float(l["z"]) for l in plan["layers"]]
-    roles = structure.classify(layers, plan["layers"])
+    focus_z = float(plan["focus_z"]) if plan.get("focus_z") is not None else zs[len(zs) // 2]
 
     model_depth = task_dir / "depth" / "depth_model.png"
     has_model = depth_source == "model" and model_depth.is_file()
     depth = load_rgba(model_depth)[..., 0] if has_model else depth_from_layers(layers, zs)
     save_depth(depth, out / "depth.png")
+    roles = structure.classify(layers, plan["layers"], depth if has_model else None)
     mode, why = structure.recommend_mode(roles, has_model)
 
     # Layers mode: every layer as a card, extended under nearer layers so shifts reveal no seams.
     filled = structure.occlusion_fill(layers)
+    seams = structure.seam_check(filled, layers, zs, focus_z, roles)
+    warnings = []
+    if mode == "layers" and seams["seam_pct"] > SEAM_PCT_MAX:
+        attached = ", ".join(r["id"] for r in roles if r["attached"])
+        warnings.append(f"moving the layers opens seams across {seams['seam_pct']}% of the connected surface "
+                        f"({attached}) at strength {seams['strength']}: add `depth: true` so export picks hybrid, "
+                        "name the hidden extent of the farther layer in its describe, or lower strength")
     entries, total = [], 0
     for i, (meta, arr) in enumerate(zip(plan["layers"], filled)):
         entry, size = _layer_entry(meta, arr, out, W, H, plate=i == 0)
@@ -126,11 +135,11 @@ def export_scene(task_dir: Path, plan: dict, out: Path, depth_source: str) -> di
 
     scene = {
         "version": SCENE_VERSION, "mode": mode, "width": W, "height": H,
-        "focusZ": float(plan["focus_z"]) if plan.get("focus_z") is not None else float(plan["layers"][len(plan["layers"]) // 2]["z"]),
+        "focusZ": focus_z,
         "poster": _poster(composite(layers), out, W),
         "layers": entries,
         "depth": {"map": "depth.png", "convention": "white-near", "source": "model" if has_model else "layers"},
-        "structure": {"roles": roles, "why": why},
+        "structure": {"roles": roles, "why": why, "seams": seams},
     }
     if has_model:
         # Hybrid: connected layers flatten into one base rendered through the depth map; detached
@@ -148,8 +157,8 @@ def export_scene(task_dir: Path, plan: dict, out: Path, depth_source: str) -> di
                            "overlays": overlays}
         scene["depth"]["focus"] = round(float(np.median([d for _, d in pairs])) if pairs else 0.35, 4)
     write_json(out / "scene.json", scene)
-    return {"scene": str(out / "scene.json"), "mode": mode, "why": why, "roles": roles, "layers": len(entries),
-            "largest_avif_total_kb": round(total / 1024)}
+    return {"scene": str(out / "scene.json"), "mode": mode, "why": why, "roles": roles, "seams": seams,
+            "warnings": warnings, "layers": len(entries), "largest_avif_total_kb": round(total / 1024)}
 
 
 def _element_asset(arr: np.ndarray, out: Path, stem: str, vector_pref: str) -> dict:
@@ -247,6 +256,11 @@ def export(task_dir: Path, dest: Path | None, depth_source: str = "model", runti
         res = export_elements(task_dir, plan, out)
     else:
         res = export_depth_photo(task_dir, out)
+    if plan.get("safe_area"):
+        # Where the subject and copy live: cover-fit crops keep this area in view.
+        scene = read_json(out / "scene.json")
+        scene["safe"] = [round(float(v), 4) for v in plan["safe_area"]]
+        write_json(out / "scene.json", scene)
     res["out_dir"] = str(out)
     write_json(task_dir / "web" / "last_export.json", {"out_dir": str(out.resolve())})
     res["total_kb"] = round(sum(f.stat().st_size for f in out.iterdir() if f.is_file()) / 1024)

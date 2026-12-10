@@ -21,9 +21,13 @@ class Prompts(unittest.TestCase):
         self.assertIn("Layer 0 - sky", dec)
         self.assertIn(plan.PIXEL_LOCK, dec)
         self.assertIn(plan.COMPLETE_HIDDEN, dec)
+        self.assertIn(plan.KEEP_WHOLE, dec)
+        self.assertNotIn("green", dec.lower(), "no chroma-key background is ever requested")
         for i in range(1, len(layers)):
             p = plan.layer_prompt(layers, i)
             self.assertIn(plan.TRANSPARENT, p)
+            self.assertIn(plan.KEEP_WHOLE, p)
+            self.assertNotIn("magenta", p.lower())
             self.assertIn(plan.PIXEL_LOCK, p)
         self.assertNotIn(plan.TRANSPARENT, plan.layer_prompt(layers, 0))
 
@@ -34,6 +38,14 @@ class Prompts(unittest.TestCase):
                 plan.validate(bad, Path(d))
             with self.assertRaises(plan.PlanError):
                 plan.validate({**helpers.PLAN, "aspect_ratio": "7:5"}, Path(d))
+            wild = [dict(l) for l in helpers.PLAN["layers"]]
+            wild[2]["motion"] = {"float": 0.2}
+            with self.assertRaisesRegex(plan.PlanError, "floating stickers"):
+                plan.validate({**helpers.PLAN, "layers": wild}, Path(d))
+            for area in ([0.5, 0.2, 0.6, 0.5], [0, 0, 0, 1], "left"):
+                with self.assertRaisesRegex(plan.PlanError, "safe_area"):
+                    plan.validate({**helpers.PLAN, "safe_area": area}, Path(d))
+            plan.validate({**helpers.PLAN, "safe_area": [0.5, 0.1, 0.45, 0.8]}, Path(d))
 
     def test_style_block_uses_palette(self):
         s = plan.style_block({"style": {"brief": "soft clay 3D", "palette": ["#112233"], "palette_ref": "refs/palette.png"}})

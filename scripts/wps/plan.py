@@ -23,6 +23,10 @@ TRANSPARENT = ("Output a PNG with a 100% true transparent alpha background (no s
 NO_TEXT = "No text, letters, logos, UI or watermarks."
 COMPLETE_HIDDEN = ("Complete the parts of each element that are hidden behind nearer elements, so every layer "
                    "is whole when layers later move apart.")
+KEEP_WHOLE = ("Shadows and reflections stay on the layer of the object that casts them. Thin parts (hair, "
+              "antennas, branches, railings, grass blades) stay whole and on their own layer. An element cut by "
+              "the image edge stays cut at the same place. Do not add, duplicate, restyle or recolor anything.")
+MOTION_LIMITS = {"float": 0.03, "drift": 0.03, "rotate": 8.0}
 
 KINDS = ("scene", "elements", "depth-photo")
 REMOVED_KINDS = {
@@ -109,12 +113,16 @@ def validate(plan: dict, task_dir: Path) -> None:
             raise PlanError("every layer needs a describe: what exactly it holds")
         if not plan.get("source") and not plan.get("brief"):
             raise PlanError("a scene needs a source image or a brief to generate one")
+        for lay in layers:
+            _check_motion(lay)
     if kind == "elements":
         if not plan.get("elements"):
             raise PlanError("kind 'elements' needs an elements list")
         _check_ids([e.get("id") for e in plan["elements"]], "element")
         for e in plan["elements"]:
             _check_element(e)
+            _check_motion(e)
+    _check_safe_area(plan.get("safe_area"))
     if "focus_z" in plan and not (isinstance(plan["focus_z"], (int, float)) and plan["focus_z"] > 0):
         raise PlanError("focus_z must be > 0")
     if not SAFE_ID.match(str(plan.get("name", "scene"))):
@@ -126,6 +134,31 @@ def validate(plan: dict, task_dir: Path) -> None:
         path = (task_dir / ref).resolve()
         if root not in path.parents or not path.is_file():
             raise PlanError(f"style ref must be a file inside the task folder: {ref}")
+
+
+def _check_motion(item: dict) -> None:
+    """Idle motion is for living things (birds, lanterns, leaves) and stays subtle; blur is depth of field."""
+    motion = item.get("motion") or {}
+    if not isinstance(motion, dict):
+        raise PlanError(f"{item.get('id')}: motion must be an object")
+    for key, limit in MOTION_LIMITS.items():
+        v = motion.get(key, 0)
+        if not isinstance(v, (int, float)) or abs(v) > limit:
+            raise PlanError(f"{item.get('id')}: motion.{key} must be a number within +-{limit}: larger idle motion "
+                            "reads as floating stickers, not depth")
+    if "period" in motion and not (isinstance(motion["period"], (int, float)) and motion["period"] >= 2):
+        raise PlanError(f"{item.get('id')}: motion.period must be at least 2 seconds")
+    blur = item.get("blur", 0)
+    if not isinstance(blur, (int, float)) or not 0 <= blur <= 6:
+        raise PlanError(f"{item.get('id')}: blur must be 0..6 px")
+
+
+def _check_safe_area(area) -> None:
+    if area is None:
+        return
+    ok = isinstance(area, list) and len(area) == 4 and all(isinstance(v, (int, float)) for v in area)
+    if not ok or not (0 <= area[0] < 1 and 0 <= area[1] < 1 and 0 < area[2] <= 1 - area[0] and 0 < area[3] <= 1 - area[1]):
+        raise PlanError("safe_area must be [x, y, w, h] as fractions of the canvas, inside it")
 
 
 def _check_element(e: dict) -> None:
@@ -171,7 +204,7 @@ def decompose_prompt(layers: list[dict]) -> str:
         else:
             lines.append(f"Layer {i} - {lay.get('name', lay['id'])}: only {lay['describe']}, on a transparent background.")
     lines += [f"Layers 1..{len(layers) - 1} are transparent RGBA PNGs of the full canvas, each holding only its "
-              "elements at their original position and scale.", COMPLETE_HIDDEN, PIXEL_LOCK, NO_TEXT.replace(
+              "elements at their original position and scale.", COMPLETE_HIDDEN, KEEP_WHOLE, PIXEL_LOCK, NO_TEXT.replace(
                   "No text", "Do not add text"), "Return the layers in exactly this order."]
     return "\n".join(lines)
 
@@ -187,7 +220,8 @@ def layer_prompt(layers: list[dict], i: int) -> str:
     others = ", ".join(l["describe"] for j, l in enumerate(layers) if j not in (0, i))
     return " ".join([f"From the attached image, extract only {lay['describe']} as a full-canvas layer.",
                      f"Remove everything else (the background{', ' + others if others else ''}).",
-                     "Complete any part of it that is hidden behind nearer elements.", TRANSPARENT, PIXEL_LOCK])
+                     "Complete any part of it that is hidden behind nearer elements.", KEEP_WHOLE, TRANSPARENT,
+                     PIXEL_LOCK])
 
 
 def scene_jobs(plan: dict, has_source: bool) -> list[dict]:

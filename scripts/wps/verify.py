@@ -58,6 +58,21 @@ def _mae(a: np.ndarray, b: np.ndarray, mask: np.ndarray) -> float | None:
     return round(float(np.abs(a[..., :3][mask] - b[..., :3][mask]).mean() * 255), 2)
 
 
+def job_warnings(task_dir: Path) -> list[str]:
+    """Recoveries recorded while normalising model output: they passed, but deserve a look."""
+    path = task_dir / "jobs.json"
+    if not path.is_file():
+        return []
+    out = []
+    for job in read_json(path)["jobs"]:
+        if job.get("status") != "done":
+            continue
+        for note in job.get("notes") or []:
+            if note.startswith("recovered") or note.startswith("aspect drift"):
+                out.append(f"{job['id']}: {note}")
+    return out
+
+
 def scene_report(task_dir: Path) -> dict:
     plan = read_json(task_dir / "plan.json")
     src = load_rgba(task_dir / "original_clean.png")
@@ -92,7 +107,8 @@ def scene_report(task_dir: Path) -> dict:
     heat = np.dstack([np.clip(diff, 0, 1), np.clip(diff * 0.4, 0, 1), np.zeros_like(diff), np.ones_like(diff)])
     sheet = contact_sheet([(m["id"], l) for m, l in zip(plan["layers"], layers)]
                           + [("re-composite", comp), ("diff x4", heat)], task_dir / "qa" / "qa_layers.png")
-    return {"ok": not issues, "issues": issues, "layers": per_layer, "recomposite_mae": recomposite, "qa_sheet": sheet}
+    return {"ok": not issues, "issues": issues, "warnings": job_warnings(task_dir), "layers": per_layer,
+            "recomposite_mae": recomposite, "qa_sheet": sheet}
 
 
 def stabilize(task_dir: Path, margin: int = 6) -> dict:
@@ -160,7 +176,7 @@ def elements_report(task_dir: Path, folder: str) -> dict:
         recs.append(rec)
         items.append((f.stem, arr))
     sheet = contact_sheet(items, task_dir / "qa" / f"qa_{folder}.png", height=300)
-    return {"ok": not issues, "issues": issues, "items": recs, "qa_sheet": sheet}
+    return {"ok": not issues, "issues": issues, "warnings": job_warnings(task_dir), "items": recs, "qa_sheet": sheet}
 
 
 def report(task_dir: Path) -> dict:
