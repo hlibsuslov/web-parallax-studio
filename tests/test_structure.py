@@ -47,8 +47,8 @@ class Structure(unittest.TestCase):
         depth[GROUND[..., 3] > 0.5] = 0.68
         depth[bird[..., 3] > 0.5] = 0.15  # models often read small flying things as sky
         roles = structure.classify(layers, meta, depth)
-        self.assertEqual([(r["attached"], r["basis"]) for r in roles], [(True, "outline"), (False, "depth"), (True, "outline")])
-        self.assertGreater(roles[1]["depth_step"], structure.DEPTH_STEP_DETACH)
+        self.assertEqual([(r["attached"], r["basis"]) for r in roles], [(True, "depth"), (False, "depth"), (True, "depth")])
+        self.assertGreater(roles[1]["depth_step"], structure.CONNECTED_STEP)
         self.assertEqual(structure.recommend_mode(roles, True)[0], "hybrid")
 
     def test_seams_open_where_a_surface_is_cut_without_completion(self):

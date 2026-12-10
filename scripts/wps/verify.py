@@ -13,6 +13,7 @@ from .util import composite, load_rgba, read_json, save_rgba, write_json
 
 # Thresholds on a 0..255 scale. Above them the layer is visibly off when layers move apart.
 PLATE_DRIFT_MAX = 10.0
+PLATE_DRIFT_OK = 0.03  # p90 colour difference (0..1) away from objects below which the plate is left alone
 LAYER_DRIFT_MAX = 14.0
 RECOMPOSITE_MAX = 9.0
 
@@ -24,21 +25,40 @@ def _checker(w: int, h: int, cell: int = 12) -> Image.Image:
     return Image.fromarray(arr.astype(np.uint8), "RGB").convert("RGBA")
 
 
-def contact_sheet(items: list[tuple[str, np.ndarray]], path: Path, height: int = 420) -> str:
+def contact_sheet(items: list[tuple[str, np.ndarray]], path: Path, height: int = 420, columns: int = 3) -> str:
+    """A grid of labelled panels (transparency on a dark checker), readable when an agent opens it."""
     h0, w0 = items[0][1].shape[:2]
     cw = max(160, int(round(height * w0 / h0)))
-    pad, hdr = 16, 36
-    sheet = Image.new("RGB", (pad + len(items) * (cw + pad), pad + hdr + height + pad), (12, 15, 24))
+    if cw > 720:  # wide canvases: keep panels legible without a huge sheet
+        cw, height = 720, max(120, int(round(720 * h0 / w0)))
+    cols = min(columns, len(items))
+    rows = -(-len(items) // cols)
+    pad, hdr = 16, 30
+    sheet = Image.new("RGB", (pad + cols * (cw + pad), pad + rows * (hdr + height + pad)), (12, 15, 24))
     draw = ImageDraw.Draw(sheet)
     for i, (title, arr) in enumerate(items):
         im = Image.fromarray((np.clip(arr, 0, 1) * 255).astype(np.uint8), "RGBA").resize((cw, height), Image.LANCZOS)
         shown = Image.alpha_composite(_checker(cw, height), im).convert("RGB")
-        x = pad + i * (cw + pad)
-        sheet.paste(shown, (x, pad + hdr))
-        draw.text((x + 4, pad + 10), title, fill=(235, 242, 255))
+        x = pad + (i % cols) * (cw + pad)
+        y = pad + (i // cols) * (hdr + height + pad)
+        sheet.paste(shown, (x, y + hdr))
+        draw.text((x + 4, y + 8), title, fill=(235, 242, 255))
     path.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(path)
     return str(path)
+
+
+def away_from(cover: np.ndarray, width: int) -> np.ndarray:
+    """Pixels farther than 4% of the width from any layer: where the plate must simply match the source.
+    Closer in, the source still holds shadows and reflections the model rightly removed with the objects."""
+    return ~imaging.dilate(cover, max(6, round(width * 0.04)))
+
+
+def _blur(arr: np.ndarray, radius: float) -> np.ndarray:
+    """Gaussian blur of an HxWxC float array in 0..1 (channel by channel, 8-bit precision is enough here)."""
+    return np.dstack([np.asarray(Image.fromarray((np.clip(arr[..., c], 0, 1) * 255).astype(np.uint8), "L")
+                                 .filter(ImageFilter.GaussianBlur(radius)), dtype=np.float32) / 255.0
+                      for c in range(arr.shape[2])])
 
 
 def topmost_regions(layers: list[np.ndarray]) -> list[np.ndarray]:
@@ -83,6 +103,10 @@ def scene_report(task_dir: Path) -> dict:
     layers = [load_rgba(f) for f in files]
     issues, per_layer = [], []
     regions = topmost_regions(layers)
+    cover = np.zeros(src.shape[:2], bool)
+    for lay in layers[1:]:
+        cover |= lay[..., 3] > 0.02
+    regions[0] = regions[0] & away_from(cover, src.shape[1])
     for i, (lay, region, meta) in enumerate(zip(layers, regions, plan["layers"])):
         a = lay[..., 3]
         rec = {"id": meta["id"], "transparent_pct": round(float((a < 16 / 255).mean() * 100), 2),
@@ -111,14 +135,38 @@ def scene_report(task_dir: Path) -> dict:
             "recomposite_mae": recomposite, "qa_sheet": sheet}
 
 
-def stabilize(task_dir: Path, margin: int = 6) -> dict:
-    """Lock layers to the original where the original is the truth.
+def _stabilize_plate(src: np.ndarray, layers: list[np.ndarray], margin: int) -> tuple[np.ndarray, str]:
+    """The plate is regenerated whole, so open areas can drift in tone. Where they do, copy the source back,
+    but only where the plate already agrees with it: near removed objects the source still holds what the
+    model rightly took out with them (contact and drop shadows, reflections, glow), and copying that back
+    leaves ghost silhouettes once the layers move. A plate that matches away from objects is left alone."""
+    plate = layers[0]
+    cover = np.zeros(src.shape[:2], bool)
+    for lay in layers[1:]:
+        cover |= lay[..., 3] > 0.02
+    diff = np.abs(_blur(src[..., :3], 2) - _blur(plate[..., :3], 2)).mean(axis=2)
+    far = away_from(cover, src.shape[1])
+    drift = float(np.percentile(diff[far], 90)) if far.sum() > 1000 else 1.0
+    if drift <= PLATE_DRIFT_OK:
+        return plate, (f"plate: matches the source away from objects (p90 difference {round(drift * 255, 1)}/255); "
+                       "left as generated")
+    lo = 2 * drift + 0.01
+    agree = np.clip((2 * lo - diff) / lo, 0, 1)
+    keep = imaging.dilate(cover, margin)
+    # Feathered, so a slight colour shift of the regenerated plate never shows as a hard edge.
+    restore = _blur(((~keep) * agree).astype(np.float32)[..., None], max(1, margin // 2))
+    out = plate.copy()
+    out[..., :3] = plate[..., :3] * (1 - restore) + src[..., :3] * restore
+    out[..., 3] = 1.0
+    kept = float(((~keep) & (agree < 0.5)).mean() * 100)
+    return out, (f"plate: {round(float(restore.mean() * 100), 1)}% restored from the source; {round(kept, 1)}% "
+                 "kept as generated where the model removed shadows or reflections")
 
-    The plate is regenerated as a whole, so areas no foreground covers can shift slightly: copy them
-    back from the source (Google's recommended fix: use the plate only inside a dilated foreground
-    mask). Layer pixels that are the visible top surface are re-coloured from the source when they
-    are already well aligned, removing colour drift without moving edges.
-    """
+
+def stabilize(task_dir: Path, margin: int = 6) -> dict:
+    """Lock layers to the original where the original is the truth: the plate's open areas (see
+    `_stabilize_plate`), and each layer's visible surface when it is already well aligned (removes colour
+    drift without moving edges). Always starts from the raw model output kept in layers/_raw/."""
     plan = read_json(task_dir / "plan.json")
     src = load_rgba(task_dir / "original_clean.png")
     files = [task_dir / "layers" / f"{l['id']}.png" for l in plan["layers"]]
@@ -129,21 +177,8 @@ def stabilize(task_dir: Path, margin: int = 6) -> dict:
         if not (backup / f.name).exists():
             shutil.copy2(f, backup / f.name)
         layers.append(load_rgba(backup / f.name))
-    actions = []
-
-    cover = np.zeros(src.shape[:2], bool)
-    for lay in layers[1:]:
-        cover |= lay[..., 3] > 0.02
-    keep_plate = imaging.dilate(cover, margin)
-    # Feather the seam so a slight colour shift of the regenerated plate never shows as a hard edge.
-    weight = np.asarray(Image.fromarray((keep_plate * 255).astype(np.uint8), "L")
-                        .filter(ImageFilter.GaussianBlur(max(1, margin // 2))), dtype=np.float32)[..., None] / 255.0
-    plate = layers[0].copy()
-    plate[..., :3] = plate[..., :3] * weight + src[..., :3] * (1 - weight)
-    plate[..., 3] = 1.0
-    layers[0] = plate
-    actions.append(f"plate: {round(float((~keep_plate).mean() * 100), 1)}% restored from the source")
-
+    layers[0], action = _stabilize_plate(src, layers, margin)
+    actions = [action]
     for i, region in enumerate(topmost_regions(layers)):
         if i == 0:
             continue

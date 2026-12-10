@@ -12,45 +12,47 @@ import numpy as np
 
 from . import imaging
 
-CONTACT_ATTACHED = 0.05  # share of a layer's outline touching another layer
-BOTTOM_ATTACHED = 0.15   # share of the frame's bottom edge a layer covers (it is ground)
-DEPTH_STEP_DETACH = 0.25  # depth jump (0..1) across every shared border that marks a free-floating layer
-MIN_BORDER_PX = 24       # shorter shared borders are too small to judge
+CONTACT_ATTACHED = 0.05   # share of a layer's outline touching another layer
+BOTTOM_ATTACHED = 0.15    # share of the frame's bottom edge a layer covers (it is ground)
+# Depth jumps (0..1) across borders in the flat image, measured on real Nano Banana 3 scenes (lighthouse,
+# sky islands, lantern valley, studio product): connected pairs 0.08-0.11, free objects 0.22-0.67.
+CONNECTED_STEP = 0.15     # at most this to another layer: one surface
+DETACH_STEP = 0.25        # at least this to the plate, with no other neighbour: floating
+MIN_BORDER_PX = 24        # shorter shared borders are too small to judge
 
 
 def outline(mask: np.ndarray) -> np.ndarray:
     return mask & imaging.dilate(~mask, 1)
 
 
-def _depth_step(visible: list[np.ndarray], i: int, depth: np.ndarray, ring: int) -> float | None:
-    """Smallest depth jump between layer i's visible surface and any other transparent layer's visible
-    surface along the border they share in the flat image. A connected surface (cliff into grass) is
-    continuous there; a detached object (a bird in front of the cliff) jumps."""
-    best = None
-    for j in range(1, len(visible)):
+def _depth_steps(visible: list[np.ndarray], i: int, depth: np.ndarray, ring: int) -> dict[int, float]:
+    """Depth jump between layer i's visible surface and each neighbour's (plate = 0) along the border they
+    share in the flat image. Soft edges leave a band of half-transparent pixels between visible regions,
+    so the border is looked for within half a ring."""
+    steps = {}
+    gap = ring // 2 + 1
+    for j in range(len(visible)):
         if j == i:
             continue
-        border = visible[i] & imaging.dilate(visible[j], 1)
+        border = visible[i] & imaging.dilate(visible[j], gap)
         if border.sum() < MIN_BORDER_PX:
             continue
         band = imaging.dilate(border, ring)
         here, there = visible[i] & band, visible[j] & band
-        if here.sum() < MIN_BORDER_PX or there.sum() < MIN_BORDER_PX:
-            continue
-        step = abs(float(np.median(depth[here])) - float(np.median(depth[there])))
-        best = step if best is None else min(best, step)
-    return best
+        if here.sum() >= MIN_BORDER_PX and there.sum() >= MIN_BORDER_PX:
+            steps[j] = abs(float(np.median(depth[here])) - float(np.median(depth[there])))
+    return steps
 
 
 def classify(layers: list[np.ndarray], plan_layers: list[dict], depth: np.ndarray | None = None) -> list[dict]:
     """Per transparent layer: attached (part of one connected surface) or detached (separated by air).
 
-    Outline contact decides first: layers that touch belong to one surface. That misreads a free object
-    painted in front of a surface (a bird over the cliff): completed hidden parts make the two touch. With a
-    depth map, a clear depth jump across every border the layer shares with others marks it as floating.
-    Moderate jumps stay attached: a real cliff and its foreground grass differ in depth too (0.13 in a
-    verified scene), yet moving them apart opens a seam. A layer that covers the bottom edge is ground.
-    `detached` in the plan overrides the measurement."""
+    With a depth map: a layer that borders another transparent layer is attached when the depth runs on
+    across that border (a cliff into its foreground grass) and detached when every such border jumps (a bird
+    before the cliff, clouds before the islands). A layer bordering only the plate falls back to outlines,
+    unless the jump to the plate is clear; the plate alone never attaches anything, because models read small
+    flying things as background. Without a depth map: outline contact with another layer, or covering the
+    bottom edge (ground). `detached` in the plan overrides the measurement."""
     from .verify import topmost_regions
 
     h, w = layers[0].shape[:2]
@@ -67,10 +69,16 @@ def classify(layers: list[np.ndarray], plan_layers: list[dict], depth: np.ndarra
                 others |= solids[j]
         contact = float((edge & imaging.dilate(others, reach)).sum() / max(edge.sum(), 1))
         ground = float(solids[i][-2:].any(axis=0).mean())
-        step = _depth_step(visible, i, depth, reach) if visible is not None else None
-        attached, basis = contact >= CONTACT_ATTACHED or ground >= BOTTOM_ATTACHED, "outline"
-        if attached and ground < BOTTOM_ATTACHED and step is not None and step > DEPTH_STEP_DETACH:
-            attached, basis = False, "depth"
+        attached, basis, step = contact >= CONTACT_ATTACHED or ground >= BOTTOM_ATTACHED, "outline", None
+        if visible is not None:
+            steps = _depth_steps(visible, i, depth, reach)
+            to_layers = [v for j, v in steps.items() if j > 0]
+            if to_layers:
+                step = min(to_layers)
+                attached, basis = step <= CONNECTED_STEP, "depth"
+            elif attached and steps.get(0, 0.0) >= DETACH_STEP:
+                step = steps[0]
+                attached, basis = False, "depth"
         if "detached" in meta:
             attached, basis = not meta["detached"], "plan"
         out.append({"id": meta["id"], "contact": round(contact, 3), "ground": round(ground, 3),

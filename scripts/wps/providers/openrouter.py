@@ -17,7 +17,7 @@ from pathlib import Path
 
 from ..util import ref_file
 from . import MODEL_NAME, OPENROUTER_MODEL, is_nano_banana_3
-from .gemini import MAX_IMAGE_BYTES, MAX_RESPONSE_BYTES, ProviderError, _mime, _with_retries
+from .gemini import MAX_IMAGE_BYTES, MAX_RESPONSE_BYTES, ProviderError, _mime, _with_retries, parse_json
 
 # Signed result URLs OpenRouter may return instead of inline data; nothing else is fetched.
 ALLOWED_HOSTS = ("storage.googleapis.com", "openrouter.ai")
@@ -101,7 +101,7 @@ def run(job: dict, task_dir: Path) -> tuple[list[tuple[str, bytes]], dict]:
                 raw = r.read(MAX_RESPONSE_BYTES + 1)
             if len(raw) > MAX_RESPONSE_BYTES:
                 raise ProviderError("response larger than 256 MB")
-            return json.loads(raw)
+            return parse_json(raw)
         except urllib.error.HTTPError as e:
             detail = e.read(4096).decode("utf-8", "replace")[:800]
             raise ProviderError(f"HTTP {e.code}: {detail}", status=e.code, retryable=e.code in (500, 502, 503, 504),
