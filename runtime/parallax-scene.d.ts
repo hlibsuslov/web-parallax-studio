@@ -10,7 +10,8 @@ export interface ParallaxSceneAttributes {
   strength?: number | string;
   /** Scroll-driven zoom of near layers. Default 0. */
   dolly?: number | string;
-  /** "cover" fills the element like object-fit: cover; otherwise the element takes the scene's aspect ratio. */
+  /** "cover" fills the element like object-fit: cover, keeping the scene's safe area (scene.json `safe`) in view;
+   *  otherwise the element takes the scene's aspect ratio. */
   fit?: "cover";
   /** "element" measures the pointer inside the element; default is the whole viewport. */
   "pointer-scope"?: "element";
@@ -18,6 +19,7 @@ export interface ParallaxSceneAttributes {
   alt?: string;
   /** Fetch the poster with high priority (above-the-fold hero / LCP). */
   priority?: boolean;
+  /** "lazy" fetches nothing (scene.json, layers, depth map) until the scene nears the viewport. */
   loading?: "eager" | "lazy";
   /** Depth-mode focus plane 0..1 (0 = far). */
   focus?: number | string;
