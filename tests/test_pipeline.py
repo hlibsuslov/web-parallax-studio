@@ -71,6 +71,19 @@ class ScenePipeline(unittest.TestCase):
         self.assertIn('src="test-hero/scene.json"', html)
         self.assertTrue((Path(pv["preview"]).parent / "parallax-scene.js").is_file())
 
+    def test_video_config_comes_from_the_scene_layers(self):
+        from wps import video
+        plan.build(self.task)
+        with self.assertRaises(SystemExit):
+            video.config_from_plan(self.task)  # no layers yet
+        fake_model_outputs(self.task)
+        jobs.collect(self.task, "manual")
+        cfg = video.config_from_plan(self.task)
+        self.assertEqual([l["file"] for l in cfg["layers"]], ["L1.png", "L2.png", "L3.png", "L4.png"])
+        self.assertEqual([l["z"] for l in cfg["layers"]], [2400, 1600, 1000, 620])
+        self.assertEqual((cfg["width"], cfg["height"]), (1920, 1200), "the source's aspect ratio")
+        self.assertEqual(cfg["fx"], {"type": "none"}, "no added effects by default")
+
     def test_checkerboard_is_rejected(self):
         plan.build(self.task)
         fake_model_outputs(self.task)

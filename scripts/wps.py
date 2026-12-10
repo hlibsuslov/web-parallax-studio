@@ -13,7 +13,7 @@ Every image comes from Nano Banana 3; the routes are ways to reach it, never oth
   stabilize --task T             lock layers to the source where they drifted
   export    --task T [--dest D] [--runtime-dest R] [--react] [--depth-source model|layers]
   preview   --task T             preview.html next to the export
-  video     --config C           MP4 render (upstream renderer)
+  video     --task T             MP4 of the scene's layers (secondary output; upstream renderer)
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--runtime-dest")
     p.add_argument("--react", action="store_true")
     p.add_argument("--depth-source", choices=["model", "layers"], default="model")
-    sub.add_parser("video").add_argument("--config", required=True)
+    sub.add_parser("video").add_argument("--task", required=True)
     a = ap.parse_args(argv)
     from wps.plan import PlanError
     from wps.providers.gemini import ProviderError
@@ -75,13 +75,11 @@ def main(argv: list[str] | None = None) -> int:
             raise
         emit({"ok": False, "error": str(e.code)})
         return 2
-    if res is None:
-        return 0
     emit(res)
     return 0 if res.get("ok", True) else 1
 
 
-def dispatch(a: argparse.Namespace) -> dict | None:
+def dispatch(a: argparse.Namespace) -> dict:
     task = Path(a.task).resolve() if getattr(a, "task", None) else None
     if a.cmd == "doctor":
         from wps import doctor
@@ -115,8 +113,7 @@ def dispatch(a: argparse.Namespace) -> dict | None:
         from wps import preview
         return preview.write(task)
     from wps import video
-    video.render_from_config(Path(a.config).resolve())
-    return None
+    return video.render_task(task)
 
 
 if __name__ == "__main__":
