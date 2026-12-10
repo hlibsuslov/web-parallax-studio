@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image
 
 from . import imaging
-from .providers import cli_agents, gemini
+from .providers import cli_agents, gemini, openrouter
 from .providers.gemini import ProviderError
 from .util import read_json, save_rgba, write_json
 
@@ -18,6 +18,7 @@ from .util import read_json, save_rgba, write_json
 CAPABILITIES = {
     "gemini": {"image", "decompose", "layer", "element", "depth", "upscale", "svg"},
     "vertex": {"image", "decompose", "layer", "element", "depth", "upscale", "svg"},
+    "openrouter": {"image", "decompose", "layer", "element", "depth", "upscale"},
     "agy": {"image", "layer", "element", "depth"},
     "codex": {"image", "element"},
 }
@@ -91,6 +92,11 @@ def execute(job: dict, task_dir: Path, provider: str) -> None:
     if provider in ("gemini", "vertex"):
         images = gemini.run(job, task_dir, backend=provider)
         store(job, [data for _, data in images], task_dir)
+    elif provider == "openrouter":
+        images, usage = openrouter.run(job, task_dir)
+        store(job, [data for _, data in images], task_dir)
+        if usage.get("cost") is not None:
+            job["cost_usd"] = usage["cost"]
     elif provider == "codex":
         store(job, cli_agents.run_codex(job, task_dir), task_dir)
     elif provider == "agy":

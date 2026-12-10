@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 
 import helpers  # noqa: F401  (puts scripts/ on sys.path)
 from wps import design, doctor, imaging, jobs, plan, vectorize
-from wps.providers import gemini
+from wps.providers import gemini, openrouter
 
 
 class Prompts(unittest.TestCase):
@@ -96,6 +96,25 @@ class GeminiRequests(unittest.TestCase):
         self.assertEqual(gemini.parse_vertex_images(resp), [("image/png", b"\x01\x02")])
 
 
+class OpenRouterRequests(unittest.TestCase):
+    def test_request_and_parse(self):
+        with tempfile.TemporaryDirectory() as d:
+            Image.new("RGB", (8, 8)).save(Path(d) / "src.png")
+            el = openrouter.build_request({"kind": "element", "prompt": "orb", "refs": ["src.png"],
+                                           "background": "transparent", "aspect_ratio": "1:1", "image_size": "2K"}, Path(d))
+            self.assertEqual(el["modalities"], ["image", "text"])
+            self.assertEqual(el["image_config"], {"image_size": "2K", "aspect_ratio": "1:1", "background": "transparent",
+                                                  "output_format": "png"})
+            parts = el["messages"][0]["content"]
+            self.assertTrue(parts[0]["image_url"]["url"].startswith("data:image/png;base64,"))
+            dec = openrouter.build_request({"kind": "decompose", "prompt": "x", "refs": ["src.png"],
+                                            "background": "transparent"}, Path(d))
+            self.assertNotIn("background", dec["image_config"])
+        png = base64.b64encode(b"IMG").decode()
+        resp = {"choices": [{"message": {"images": [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{png}"}}]}}]}
+        self.assertEqual(openrouter.parse_images(resp), [("image/png", b"IMG")])
+
+
 class Colors(unittest.TestCase):
     def test_conversions(self):
         self.assertEqual(design.parse_color("#abc"), "#aabbcc")
@@ -178,7 +197,8 @@ class Vector(unittest.TestCase):
 
 class Routing(unittest.TestCase):
     def _provs(self, *ids):
-        return [{"id": i, "available": i in ids} for i in ("antigravity-host", "gemini", "vertex", "agy", "codex", "manual")]
+        return [{"id": i, "available": i in ids}
+                for i in ("antigravity-host", "gemini", "openrouter", "vertex", "agy", "codex", "manual")]
 
     def test_recommendations(self):
         self.assertEqual(doctor.recommend("antigravity", self._provs("antigravity-host", "manual")), ("antigravity-host", None))
@@ -187,6 +207,7 @@ class Routing(unittest.TestCase):
         self.assertIn("Antigravity", q)
         self.assertEqual(doctor.recommend("claude-code", self._provs("gemini", "manual")), ("gemini", None))
         self.assertEqual(doctor.recommend("codex", self._provs("codex", "manual"))[0], "codex")
+        self.assertEqual(doctor.recommend("claude-code", self._provs("openrouter", "manual")), ("openrouter", None))
         self.assertEqual(doctor.recommend("unknown", self._provs("manual"))[0], "manual")
 
     def test_host_detection_never_needs_values(self):

@@ -3,6 +3,20 @@
 The scripts add the fixed prompt text (pixel lock, true alpha, completion of hidden parts, no text).
 This file is about what the agent decides: the planes, their content, and the style.
 
+## Pick the scenario before the layers
+
+| Scene | What it is made of | Renderer | Example |
+|---|---|---|---|
+| Things in air | separate objects with sky or empty space between them | `layers` | clouds and balloons, floating product props, a mascot in front of a backdrop |
+| Continuous ground with free elements | one surface receding into depth, plus birds, clouds, lanterns | `hybrid` | landscape hero, lighthouse on a cliff, a street with flying leaves |
+| One continuous surface | everything touches everything | `depth` | interiors, portraits, macro photos, aerial views |
+| A single object | one subject, turning | `frames` (turntable) | product, mascot, device |
+
+Plan the layers for the renderer you expect. For `hybrid`, the free elements need their own layers; the
+connected parts may share layers, since they are merged into one surface again. For `layers`, every plane
+needs generous completion behind its neighbours. Do not force a connected scene into `layers` for the sake
+of CSS-only rendering: the seams show as soon as the pointer moves.
+
 ## Reading a scene into planes
 
 1. List the physical depth planes the image actually has: far sky/horizon, distant structures, midground
@@ -44,6 +58,13 @@ same style block, so they belong together.
 
 Describe identity hard: shape, materials, colours, distinguishing marks. Keep yaw within +-40 degrees for
 reliable identity; beyond that the model invents the hidden side. 5 views read as stepped, 7-9 as smooth.
+
+## Completing hidden parts
+
+The model completes hidden parts well for large objects, less so where a near layer overlaps a far one
+at the bottom of the frame: the far layer may end where the near one began, and at full strength a thin strip
+of the plate shows between them. In `describe`, name the hidden extent ("the cliff including its base down to
+the waterline behind the foreground grass"), or keep `strength` at 0.03 or below for that scene.
 
 ## Refusals and drift
 

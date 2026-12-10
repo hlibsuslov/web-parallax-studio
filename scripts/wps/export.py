@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
 
-from . import imaging, vectorize
+from . import imaging, structure, vectorize
 from .util import composite, load_rgba, read_json, write_json
 
 SCENE_VERSION = 1
@@ -85,45 +85,70 @@ def _poster(arr: np.ndarray, out: Path, canvas_w: int) -> dict:
     return {"srcset": encode(arr, out, "poster", widths, opaque=True), "lqip": lqip(arr)}
 
 
+def _layer_entry(meta: dict, arr: np.ndarray, out: Path, W: int, H: int, plate: bool) -> tuple[dict, int]:
+    if plate:
+        box_px, piece = (0, 0, W, H), arr
+    else:
+        arr = imaging.clean_trace_alpha(arr)
+        box_px = imaging.alpha_bbox(arr) or (0, 0, W, H)
+        piece = imaging.alpha_bleed(arr[box_px[1]:box_px[3], box_px[0]:box_px[2]])
+    bx = [box_px[0] / W, box_px[1] / H, (box_px[2] - box_px[0]) / W, (box_px[3] - box_px[1]) / H]
+    srcset = encode(piece, out, meta["id"], layer_widths(W, bx[2]), opaque=plate)
+    entry = {"id": meta["id"], "name": meta.get("name", meta["id"]), "z": meta["z"],
+             "box": [round(v, 5) for v in bx], "srcset": srcset}
+    for key in ("motion", "blur"):
+        if meta.get(key):
+            entry[key] = meta[key]
+    return entry, max(s["bytes"] for s in srcset["avif"])
+
+
 def export_scene(task_dir: Path, plan: dict, out: Path, depth_source: str) -> dict:
     files = [task_dir / "layers" / f"{l['id']}.png" for l in plan["layers"]]
     layers = [load_rgba(f) for f in files]
     H, W = layers[0].shape[:2]
-    entries, total = [], 0
-    for i, (meta, arr) in enumerate(zip(plan["layers"], layers)):
-        if i == 0:
-            box_px, piece = (0, 0, W, H), arr
-        else:
-            arr = imaging.clean_trace_alpha(arr)
-            box_px = imaging.alpha_bbox(arr) or (0, 0, W, H)
-            piece = imaging.alpha_bleed(arr[box_px[1]:box_px[3], box_px[0]:box_px[2]])
-        bx = [box_px[0] / W, box_px[1] / H, (box_px[2] - box_px[0]) / W, (box_px[3] - box_px[1]) / H]
-        srcset = encode(piece, out, meta["id"], layer_widths(W, bx[2]), opaque=i == 0)
-        total += max(s["bytes"] for s in srcset["avif"])
-        entry = {"id": meta["id"], "name": meta.get("name", meta["id"]), "z": meta["z"],
-                 "box": [round(v, 5) for v in bx], "srcset": srcset}
-        for key in ("motion", "blur"):
-            if meta.get(key):
-                entry[key] = meta[key]
-        entries.append(entry)
+    zs = [float(l["z"]) for l in plan["layers"]]
+    roles = structure.classify(layers, plan["layers"])
 
     model_depth = task_dir / "depth" / "depth_model.png"
-    if depth_source == "model" and model_depth.is_file():
-        depth = load_rgba(model_depth)[..., 0]
-    else:
-        depth, depth_source = depth_from_layers(layers, [float(l["z"]) for l in plan["layers"]]), "layers"
+    has_model = depth_source == "model" and model_depth.is_file()
+    depth = load_rgba(model_depth)[..., 0] if has_model else depth_from_layers(layers, zs)
     save_depth(depth, out / "depth.png")
+    mode, why = structure.recommend_mode(roles, has_model)
 
-    comp = composite(layers)
+    # Layers mode: every layer as a card, extended under nearer layers so shifts reveal no seams.
+    filled = structure.occlusion_fill(layers)
+    entries, total = [], 0
+    for i, (meta, arr) in enumerate(zip(plan["layers"], filled)):
+        entry, size = _layer_entry(meta, arr, out, W, H, plate=i == 0)
+        entries.append(entry)
+        total += size
+
     scene = {
-        "version": SCENE_VERSION, "mode": "layers", "width": W, "height": H,
+        "version": SCENE_VERSION, "mode": mode, "width": W, "height": H,
         "focusZ": plan.get("focus_z") or float(plan["layers"][len(plan["layers"]) // 2]["z"]),
-        "poster": _poster(comp, out, W),
+        "poster": _poster(composite(layers), out, W),
         "layers": entries,
-        "depth": {"map": "depth.png", "convention": "white-near", "source": depth_source},
+        "depth": {"map": "depth.png", "convention": "white-near", "source": "model" if has_model else "layers"},
+        "structure": {"roles": roles, "why": why},
     }
+    if has_model:
+        # Hybrid: connected layers flatten into one base rendered through the depth map; detached
+        # layers ride above it as cards, moved by the same law as the depth surface around them.
+        attached = {r["id"] for r in roles if r["attached"]}
+        keep = [lay for meta, lay in zip(plan["layers"], layers) if meta.get("role") == "plate" or meta["id"] in attached]
+        base = composite(keep)
+        pairs = structure.measured_pairs(layers, zs, depth, roles)
+        overlays = []
+        for meta, lay, entry in zip(plan["layers"][1:], layers[1:], entries[1:]):
+            if meta["id"] in attached:
+                continue
+            overlays.append({**entry, "near": round(structure.nearness_for(meta, lay, depth, pairs), 4)})
+        scene["hybrid"] = {"base": {"srcset": encode(base, out, "base", canvas_widths(W), opaque=True)},
+                           "overlays": overlays}
+        scene["depth"]["focus"] = round(float(np.median([d for _, d in pairs])) if pairs else 0.35, 4)
     write_json(out / "scene.json", scene)
-    return {"scene": str(out / "scene.json"), "layers": len(entries), "largest_avif_total_kb": round(total / 1024)}
+    return {"scene": str(out / "scene.json"), "mode": mode, "why": why, "roles": roles, "layers": len(entries),
+            "largest_avif_total_kb": round(total / 1024)}
 
 
 def _element_asset(arr: np.ndarray, out: Path, stem: str, vector_pref: str) -> dict:

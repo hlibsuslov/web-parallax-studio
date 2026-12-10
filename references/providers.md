@@ -6,6 +6,7 @@ differ in how the agent reaches it, what it costs, and how much control survives
 | Route | Reached through | Layers in one call | Max size | Cost | Choose when |
 |---|---|---|---|---|---|
 | `gemini` | Gemini API Interactions, `GEMINI_API_KEY` | yes | 8K | ~$0.034 (1K), $0.05 (2K), $0.11 (4K), $0.34 (8K) per image; batch half | quality first, key exists |
+| `openrouter` | OpenRouter chat completions, `OPENROUTER_API_KEY` | yes (verified) | 2K tested | Google price plus fee; a 2K scene of 5 layers + source + depth cost $0.44 | one key for many models, existing credits |
 | `vertex` | Vertex AI `generateContent`, gcloud ADC + `GOOGLE_CLOUD_PROJECT` | yes | 8K | Cloud billing | the team runs on Google Cloud |
 | `antigravity-host` | the host's built-in image generator, when the agent *is* Antigravity | no, one layer per call | ~1K reported | plan quota | user wants their subscription, not an API bill |
 | `agy` | Antigravity CLI `agy -p` from another agent | no | ~1K reported | plan quota | Antigravity installed, agent is Claude Code / Codex |
@@ -33,6 +34,16 @@ Each route's own limits as of December 2026; re-check pricing before quoting it 
 - Long calls: decomposition, 4K/8K and SVG can take minutes; the client timeout is 900 s and 5xx /
   network errors retry twice. HTTP 429 stops the whole run (fail fast, report remaining jobs).
 - Override the model id with `WPS_GEMINI_MODEL` when Google ships a successor.
+
+## openrouter (scripted, verified 2026-12-10)
+
+`POST https://openrouter.ai/api/v1/chat/completions`, model `google/gemini-nano-banana-3`,
+`modalities: ["image","text"]`, `image_config: {image_size, aspect_ratio, background, output_format}`,
+input images as `image_url` data-URL parts, `reasoning.effort: "high"`. Images come back in
+`choices[0].message.images[].image_url.url`. Verified in a real run: `background: "transparent"` yields
+native RGBA, a decomposition returns every layer in order in one response, the grey depth-map prompt returns
+an aligned map, and `usage.cost` reports the real price (stored per job as `cost_usd`). Not available here:
+`svg_layering`. Override the model id with `WPS_OPENROUTER_MODEL`.
 
 ## vertex
 

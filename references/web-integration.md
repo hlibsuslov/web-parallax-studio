@@ -7,7 +7,8 @@ the reasoning behind it: which pattern fits which slot, and the rules every inte
 
 | Slot on the page | Kind + mode | Inputs and values | Assets |
 |---|---|---|---|
-| Full-bleed hero | `scene`, `layers`, `fit="cover"`, `priority` | pointer + tilt, strength 0.02-0.04 | plate + 3-5 layers, 4K |
+| Full-bleed hero, landscape or interior | `scene`, `hybrid` (export picks it), `fit="cover"`, `priority` | pointer + tilt, strength 0.02-0.04 | plate + 3-5 layers + depth map, 4K |
+| Full-bleed hero of floating things | `scene`, `layers`, `fit="cover"`, `priority` | pointer + tilt, strength 0.03-0.05 | plate + 2-5 layers, 4K |
 | Section backdrop with scrolling story | `scene`, `layers` | `inputs="scroll"`, `dolly` 0.05-0.15 | plate + 2-4 layers, 2K, lazy |
 | Floating props around a headline | `elements` with `place` (overlay scene) | pointer, strength 0.03-0.05, `motion` on 1-3 props | 3-8 cut-outs, 2K; SVG for flat ones |
 | Feature or pricing card | `scene` or `elements`, `tilt3d` 6-10, `popout` 40-80, `pointer-scope="element"` | pointer inside the card | card plate + 1-3 pop-out cut-outs |

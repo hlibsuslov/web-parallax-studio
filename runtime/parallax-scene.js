@@ -185,11 +185,11 @@ function loadImage(src) {
   });
 }
 
-async function depthRenderer(host, scene, base) {
+async function depthRenderer(host, scene, base, colorSrcset = scene.poster.srcset) {
   const strength = host._num("strength", 0.03) * 1.4;
   const w = host.getBoundingClientRect().width * devicePixelRatio;
-  const posterSet = scene.poster.srcset.webp;
-  const best = posterSet.find((s) => s.w >= w) || posterSet.at(-1);
+  const colorSet = colorSrcset.webp;
+  const best = colorSet.find((s) => s.w >= w) || colorSet.at(-1);
   const [color, depth] = await Promise.all([loadImage(new URL(best.url, base).href), loadImage(new URL(scene.depth.map, base).href)]);
   const canvas = document.createElement("canvas");
   host._stage.append(canvas);
@@ -233,6 +233,9 @@ async function depthRenderer(host, scene, base) {
   };
   return {
     ready: Promise.resolve(),
+    strength,
+    focus,
+    zoom: 1 + strength * 2.2,
     resize() {
       const r = host._stage.getBoundingClientRect();
       canvas.width = Math.round(r.width * devicePixelRatio);
@@ -241,6 +244,45 @@ async function depthRenderer(host, scene, base) {
       draw(last);
     },
     render: draw,
+  };
+}
+
+// Hybrid: the connected surface renders through the depth map; detached layers (birds, clouds, props)
+// float above as cards, displaced by the same law as the depth surface at their nearness.
+async function hybridRenderer(host, scene, base) {
+  const surface = await depthRenderer(host, scene, base, scene.hybrid.base.srcset);
+  const { strength, focus, zoom } = surface;
+  const cards = scene.hybrid.overlays.map((layer, i) => {
+    const plane = document.createElement("div");
+    plane.className = "plane";
+    const { pic, img } = pictureFor(layer, base);
+    const [bx, by, bw, bh] = layer.box;
+    Object.assign(pic.style, { left: `${bx * 100}%`, top: `${by * 100}%`, width: `${bw * 100}%`, height: `${bh * 100}%` });
+    plane.append(pic);
+    host._stage.append(plane);
+    return { plane, img, bw, k: (layer.near - focus) * zoom * 100, motion: layer.motion, phase: i * 1.7 };
+  });
+  return {
+    ready: Promise.all(cards.map((c) => c.img.decode().catch(() => {}))),
+    animated: cards.some((c) => c.motion),
+    resize() {
+      surface.resize();
+      const w = host._stage.getBoundingClientRect().width;
+      for (const c of cards) c.img.sizes = `${Math.ceil(w * c.bw * zoom)}px`;
+    },
+    render(v, t) {
+      surface.render(v);
+      for (const c of cards) {
+        let tx = -v.x * strength * c.k, ty = -v.y * strength * 0.7 * c.k, rot = 0;
+        if (c.motion && t != null) {
+          const w = (2 * Math.PI * t) / (c.motion.period || 6) + c.phase;
+          ty += (c.motion.float || 0) * 100 * Math.sin(w);
+          tx += (c.motion.drift || 0) * 100 * Math.cos(w);
+          rot = (c.motion.rotate || 0) * Math.sin(w);
+        }
+        c.plane.style.transform = `translate3d(${tx.toFixed(3)}%, ${ty.toFixed(3)}%, 0) rotate(${rot.toFixed(3)}deg) scale(${zoom.toFixed(4)})`;
+      }
+    },
   };
 }
 
@@ -264,7 +306,9 @@ function framesRenderer(host, scene, base) {
       for (const f of frames) f.img.sizes = `${Math.ceil(w)}px`;
     },
     render({ x }) {
-      const i = Math.round(((x + 1) / 2) * (frames.length - 1));
+      // Frames are sorted by yaw; negative yaw turns the object to its own left (the viewer's right).
+      // Mapping the pointer this way makes the object turn towards the cursor.
+      const i = Math.round(((1 - x) / 2) * (frames.length - 1));
       if (i === shown) return;
       if (shown >= 0) frames[shown].plane.style.visibility = "hidden";
       frames[i].plane.style.visibility = "visible";
@@ -355,11 +399,13 @@ export class ParallaxScene extends Base {
       this._root.append(poster);
     }
 
-    const mode = this.getAttribute("mode") || scene.mode;
+    let mode = this.getAttribute("mode") || scene.mode;
+    if (mode === "hybrid" && !scene.hybrid) mode = "layers";
     try {
       this._renderer = mode === "depth" ? await depthRenderer(this, scene, base)
-        : mode === "frames" ? framesRenderer(this, scene, base)
-          : layerRenderer(this, scene, base);
+        : mode === "hybrid" ? await hybridRenderer(this, scene, base)
+          : mode === "frames" ? framesRenderer(this, scene, base)
+            : layerRenderer(this, scene, base);
     } catch (err) {
       console.warn("[parallax-scene] falling back to the poster:", err);
       return;

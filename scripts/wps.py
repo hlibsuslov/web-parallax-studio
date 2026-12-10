@@ -5,7 +5,7 @@
   init      --name N [--image F] create a task folder (from an image, or empty for a brief)
   analyze   --project P --task T read the project's design into design_context.json + refs/
   plan      --task T             plan.json -> jobs.json + prompts.md
-  run       --task T --provider gemini|vertex|codex|agy [--only id,..] [--force]
+  run       --task T --provider gemini|vertex|openrouter|codex|agy [--only id,..] [--force]
   collect   --task T             adopt files saved by Antigravity or by hand
   verify    --task T             QA numbers + contact sheets
   stabilize --task T             lock layers to the source where they drifted
@@ -42,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_parser(name).add_argument("--task", required=True)
     p = sub.add_parser("run")
     p.add_argument("--task", required=True)
-    p.add_argument("--provider", required=True, choices=["gemini", "vertex", "codex", "agy"])
+    p.add_argument("--provider", required=True, choices=["gemini", "vertex", "openrouter", "codex", "agy"])
     p.add_argument("--only", help="comma-separated job ids")
     p.add_argument("--force", action="store_true")
     p = sub.add_parser("export")

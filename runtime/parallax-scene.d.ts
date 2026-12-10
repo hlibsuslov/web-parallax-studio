@@ -1,8 +1,9 @@
 export interface ParallaxSceneAttributes {
   /** URL of scene.json produced by `wps.py export`. Asset URLs resolve relative to it. */
   src?: string;
-  /** Force a renderer; defaults to the scene's own mode. "depth" works for any layered scene too. */
-  mode?: "layers" | "depth" | "frames";
+  /** Force a renderer; defaults to the mode export recommended for the scene's structure.
+   *  hybrid = connected surface through the depth map + detached layers as cards. */
+  mode?: "layers" | "depth" | "hybrid" | "frames";
   /** Space-separated: pointer, tilt, scroll, drag. Default "pointer tilt". */
   inputs?: string;
   /** Parallax amount as a fraction of the scene width per unit of input. Default 0.03. */

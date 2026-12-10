@@ -6,7 +6,7 @@ description: >-
   objects that turn with the pointer, depth-map photos, exported as responsive AVIF/WebP or traced
   SVG, plus a dependency-free <parallax-scene> runtime driven by pointer, scroll and device tilt.
   Matches the project's existing design (tokens, palette, fonts, imagery) and picks the image route
-  the user has: Antigravity, Gemini API, Vertex, Codex or a manual hand-off. Use when someone wants
+  the user has: Antigravity, Gemini API, OpenRouter, Vertex, Codex or a manual hand-off. Use when someone wants
   parallax, 2.5D, layered or mouse-reactive visuals, 3D-style decorative elements or illustrations
   for a site, to split an image into depth layers, or a 2.5D parallax video from one image.
 ---
@@ -31,8 +31,8 @@ python <SKILL>/scripts/wps.py doctor
 - `ask_user` not null: ask the user exactly that question and wait. It is their call when a free
   plan route (Antigravity) competes with a paid API, or when no route is configured.
 - `ask_user` null: use `recommended`.
-- Keys stay in the environment. Ask the user to set `GEMINI_API_KEY` themselves; never ask them to
-  paste a key into the chat, and never print one.
+- Keys stay in the environment. Ask the user to set `GEMINI_API_KEY` or `OPENROUTER_API_KEY`
+  themselves; never ask them to paste a key into the chat, and never print one.
 
 Routes, their limits and how each one is driven: [references/providers.md](references/providers.md).
 Done when: one route is chosen and, if the user was asked, they answered.
@@ -41,7 +41,7 @@ Done when: one route is chosen and, if the user was asked, they answered.
 
 | Kind | Use for | Result |
 |---|---|---|
-| `scene` | Hero or section backdrop with real depth; from the user's image or a brief | Plate + 1-6 RGBA layers, `<parallax-scene>` in `layers` or `depth` mode |
+| `scene` | Hero or section backdrop with real depth; from the user's image or a brief | Plate + 1-6 RGBA layers + depth map; export picks `layers`, `hybrid` or `depth` from the scene's structure |
 | `elements` | Floating objects, 3D-look icons, stickers, decorative props, product cut-outs | Trimmed cut-outs (SVG when flat), optional placed overlay scene |
 | `turntable` | A product or mascot that turns as the pointer moves | 5-9 views at set yaw angles, `frames` mode |
 | `depth-photo` | A photo that must stay untouched, with a subtle 3D shift | Depth map + photo, WebGL `depth` mode |
@@ -78,13 +78,15 @@ python <SKILL>/scripts/wps.py plan --task <task_dir>
 The plan is where quality is decided; [references/prompting.md](references/prompting.md) holds
 the depth rules. In short: one layer per real depth plane (3-6, never padded), ordered far to near
 with `z`; name what each layer holds and what the plate must inpaint; `image_size` 4K for full-bleed
-heroes, 2K for sections, cards and elements; `depth: true` for scenes. Code appends the invariant
+heroes, 2K for sections, cards and elements; `depth: true` for scenes. Decide what is one continuous
+surface (ground, cliff, floor, a room) and what floats free (birds, clouds, props): continuous surfaces
+cannot be cut into flat cards without seams, so they render through the depth map. Code appends the invariant
 prompt text (pixel lock, true alpha, completion of hidden parts), so write content, not boilerplate.
 Done when: `plan` returns the job list and `prompts.md` exists.
 
 ## 5. Generate
 
-- Scripted routes (`gemini`, `vertex`, `codex`, `agy`):
+- Scripted routes (`gemini`, `vertex`, `openrouter`, `codex`, `agy`):
   `python <SKILL>/scripts/wps.py run --task <task_dir> --provider <route>`.
   A scene decomposes in one call; if the layer count comes back wrong, `run` falls back to one call
   per layer by itself.
@@ -131,6 +133,10 @@ Use `profile.public_dir` and `profile.suggested_runtime_dir` from `design_contex
 transparent pixels (no halos), writes AVIF + WebP at responsive widths, a poster with a blurred
 placeholder for the first paint, a depth map, and SVG where a flat element traces faithfully
 ([references/asset-formats.md](references/asset-formats.md)).
+The export measures which layers touch each other or the bottom edge (one connected surface) and which
+float free, and picks the renderer: `layers` when everything floats, `hybrid` (connected surface through
+the depth map, free layers as cards above it) for landscapes and interiors, `depth` when nothing floats.
+Read its `why`; override per layer with `"detached": true|false` in the plan when it misjudges.
 Export also writes `<task_dir>/web/INTEGRATION.md`: code for the project's framework with real URLs,
 the poster as a server-rendered child (the LCP image) and, for element sets, the `Floating` pattern.
 Choose the pattern for the slot and wire it in the way the project builds components:

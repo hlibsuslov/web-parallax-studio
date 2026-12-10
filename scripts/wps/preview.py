@@ -14,6 +14,7 @@ PAGE = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <title>Preview: {name}</title>
 <style>
   body {{ margin: 0; font: 14px/1.5 system-ui, sans-serif; background: #111318; color: #e9eaee; }}
@@ -41,21 +42,26 @@ PAGE = """<!DOCTYPE html>
 """
 
 
-def sections_for(mode: str, rel: str) -> list[str]:
+def sections_for(scene: dict, rel: str) -> list[str]:
     def sec(title: str, attrs: str, cls: str = "") -> str:
         c = f' class="{cls}"' if cls else ""
         return f'<section><h2>{title}</h2><parallax-scene{c} src="{rel}" {attrs}></parallax-scene></section>'
 
+    mode = scene["mode"]
     if mode == "frames":
-        return [sec("Turntable: pointer picks the view", 'inputs="pointer drag" pointer-scope="element"', "card")]
-    out = [
-        sec("Layers: pointer + tilt", 'inputs="pointer tilt" priority'),
-        sec("Depth map (WebGL): pointer", 'mode="depth" inputs="pointer"'),
-        sec("Layers: scroll + dolly", 'inputs="scroll" dolly="0.12" strength="0.05"'),
-        sec("Card: 3D tilt", 'inputs="pointer" pointer-scope="element" tilt3d="6"', "card"),
-        sec("Cover fit (full-bleed hero)", 'inputs="pointer" fit="cover"', "tall"),
-    ]
-    return out if mode == "layers" else [out[1]]
+        return [sec("Turntable: the object turns towards the pointer", 'inputs="pointer drag" pointer-scope="element"', "card")]
+    if scene.get("overlay"):
+        return [sec("Floating elements: pointer + tilt", 'inputs="pointer tilt"'),
+                sec("Card: 3D tilt with pop-out", 'inputs="pointer" pointer-scope="element" tilt3d="8"', "card")]
+    why = scene.get("structure", {}).get("why", "")
+    out = [sec(f"Recommended: {mode} ({why})", 'inputs="pointer tilt" priority')]
+    for m, title in (("hybrid", "Hybrid: depth-map surface + detached cards"), ("depth", "Depth map only"),
+                     ("layers", "Layers only (flat cards)")):
+        if m != mode and (m != "hybrid" or scene.get("hybrid")):
+            out.append(sec(title, f'mode="{m}" inputs="pointer"'))
+    out += [sec("Scroll", 'inputs="scroll" dolly="0.1" strength="0.04"'),
+            sec("Cover fit (full-bleed hero)", 'inputs="pointer" fit="cover"', "tall")]
+    return out
 
 
 def write(task_dir: Path) -> dict:
@@ -65,10 +71,7 @@ def write(task_dir: Path) -> dict:
     scene = read_json(scene_dir / "scene.json")
     shutil.copy2(RUNTIME_DIR / "parallax-scene.js", web / "parallax-scene.js")
     rel = os.path.relpath(scene_dir / "scene.json", web).replace("\\", "/")
-    mode = scene["mode"] if not scene.get("overlay") else "overlay"
-    sections = sections_for("layers" if mode == "overlay" else mode, rel)
-    if mode == "overlay":
-        sections = sections[:1] + sections[3:4]
+    sections = sections_for(scene, rel)
     page = web / "preview.html"
     page.write_text(PAGE.format(name=plan.get("name", "scene"), sections="\n".join(sections)), encoding="utf-8")
     return {"preview": str(page), "serve": f'python -m http.server 8765 --bind 127.0.0.1 --directory "{web}"',

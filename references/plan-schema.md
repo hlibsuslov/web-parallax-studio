@@ -43,6 +43,8 @@ Written by the agent into the task folder; `wps.py plan` validates it and turns 
 - `motion` (runtime, optional): `float` and `drift` are fractions of the scene height/width, `rotate`
   degrees, `period` seconds. Use it on living elements only (birds, lanterns, leaves): 0.004-0.015.
 - `blur` (px, optional): a soft far plane reads as depth of field. 1-3.
+- `detached` (optional): `true` forces a layer to stay a separate card, `false` folds it into the
+  depth-map surface. Export decides by itself from contact with other layers and the bottom edge.
 - Without `source`, a `brief` makes the scene image first, then decomposes it.
 
 ## elements

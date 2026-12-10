@@ -46,6 +46,10 @@ def providers(host: str) -> list[dict]:
         {"id": "gemini", "available": bool(key_var), "how": f"Gemini API, key in {key_var}" if key_var else
          "needs GEMINI_API_KEY (paid tier)", "can": full, "cost": "about $0.05 (2K) / $0.11 (4K) per image",
          "quality": "highest: native layer decomposition, up to 8K, depth maps"},
+        {"id": "openrouter", "available": bool(os.environ.get("OPENROUTER_API_KEY")),
+         "how": "OpenRouter chat completions, key in OPENROUTER_API_KEY" if os.environ.get("OPENROUTER_API_KEY")
+         else "needs OPENROUTER_API_KEY", "can": ["image", "decompose", "layer", "element", "depth", "upscale"],
+         "cost": "OpenRouter credits, Google price plus fee", "quality": "same model as gemini; no svg_layering"},
         {"id": "vertex", "available": bool(os.environ.get("GOOGLE_CLOUD_PROJECT") and gcloud),
          "how": "Vertex AI generateContent via gcloud ADC", "can": full, "cost": "Google Cloud billing",
          "quality": "same model as gemini"},
@@ -62,7 +66,7 @@ def providers(host: str) -> list[dict]:
 
 def recommend(host: str, provs: list[dict]) -> tuple[str, str | None]:
     avail = {p["id"] for p in provs if p["available"]}
-    paid = "gemini" if "gemini" in avail else "vertex" if "vertex" in avail else None
+    paid = next((p for p in ("gemini", "vertex", "openrouter") if p in avail), None)
     if host == "antigravity":
         if paid:
             return "antigravity-host", ("Generate inside Antigravity (plan quota, about 1K) or through the "

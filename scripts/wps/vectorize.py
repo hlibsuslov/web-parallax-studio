@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 
 def available() -> bool:
@@ -36,6 +36,44 @@ def is_flat(arr: np.ndarray, max_colors: int = 24) -> bool:
     return 0 < palette_size(arr) <= max_colors
 
 
+def posterize(arr: np.ndarray, coverage: float = 0.995, smooth: int = 5, min_share: float = 0.002,
+              merge_dist: float = 24.0) -> np.ndarray:
+    """Snap every opaque pixel to the element's own flat colours and harden the alpha edge.
+
+    Generated flat art is anti-aliased and slightly noisy; traced as is, every blend pixel becomes a sliver
+    and edges wobble. Flat colours first, then the tracer only sees clean regions. Colour centres are the
+    median of the pixels in each dominant bin, so brand colours survive exactly.
+    """
+    opaque = arr[..., 3] > 0.5
+    px = (arr[..., :3] * 255).astype(np.int32)
+    q = px // 16
+    keys = q[..., 0] * 256 + q[..., 1] * 16 + q[..., 2]
+    counts = np.bincount(keys[opaque], minlength=4096)
+    total = max(int(counts.sum()), 1)
+    centres: list[np.ndarray] = []
+    covered = 0
+    # Dominant colours first; a bin close to an accepted colour is its anti-aliased or noisy variant.
+    for k in np.argsort(counts)[::-1]:
+        if counts[k] / total < min_share or covered / total >= coverage:
+            break
+        covered += counts[k]
+        c = np.median(px[opaque & (keys == k)], axis=0).astype(np.float32)
+        if all(np.linalg.norm(c - a) >= merge_dist for a in centres):
+            centres.append(c)
+    centres = np.array(centres, np.float32)
+    flat = px[opaque].astype(np.float32)
+    labels = np.full(arr.shape[:2], len(centres), np.int32)
+    labels[opaque] = np.argmin(((flat[:, None, :] - centres[None]) ** 2).sum(axis=2), axis=1)
+    # Mode filter on the label map removes speckles and staircase noise along boundaries.
+    lab = Image.fromarray(labels.astype(np.uint8), "L").filter(ImageFilter.ModeFilter(smooth))
+    labels = np.asarray(lab, np.int32)
+    palette = np.vstack([centres, np.zeros((1, 3), np.float32)]) / 255.0
+    out = np.zeros_like(arr)
+    out[..., :3] = palette[labels]
+    out[..., 3] = (labels < len(centres)).astype(np.float32)
+    return out
+
+
 def trace(arr: np.ndarray) -> str:
     import vtracer
 
@@ -43,11 +81,12 @@ def trace(arr: np.ndarray) -> str:
     cfg = vtracer.Config()
     cfg.mode = "spline"
     cfg.hierarchical = "stacked"
-    cfg.filter_speckle = 4
-    cfg.color_precision = 7
-    cfg.layer_difference = 12
+    cfg.filter_speckle = 8
+    cfg.color_precision = 8
+    cfg.layer_difference = 1
+    cfg.corner_threshold = 60
     cfg.path_precision = 2
-    rgba = (np.clip(arr, 0, 1) * 255).round().astype(np.uint8)
+    rgba = (np.clip(posterize(arr), 0, 1) * 255).round().astype(np.uint8)
     return cfg.convert_pixels(rgba.tobytes(), w, h)
 
 

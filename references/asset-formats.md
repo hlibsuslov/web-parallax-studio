@@ -20,8 +20,10 @@
 
 ## SVG decision
 
-`vector: auto` traces only when the element needs at most 24 colours to cover 97% of its pixels, then
-renders the SVG back and keeps it only when alpha IoU >= 0.985 and colour error <= 6/255. `svgo` minifies
+`vector: auto` traces only when the element needs at most 24 colours to cover 97% of its pixels. Before
+tracing, every pixel snaps to the element's own flat colours (medians of its dominant colours, so brand
+hexes survive exactly) and a mode filter removes anti-aliasing slivers; then the SVG is rendered back and
+kept only when alpha IoU >= 0.985 and colour error <= 6/255. `svgo` minifies
 when Node is available. Painterly elements stay raster; forcing `svg` on them gives blotchy shapes.
 
 ## Budgets

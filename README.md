@@ -11,8 +11,8 @@ Works with Claude Code, Codex CLI, Google Antigravity and any runner of `SKILL.m
 ## What it does
 
 - **Picks the image route you already have.** Inside Antigravity it uses the built-in generator (your plan
-  quota). Elsewhere: Gemini API or Vertex AI (highest quality, native one-call layer decomposition, up to
-  8K), the Antigravity CLI, Codex's image generation, or a manual hand-off with copy-paste prompts. When a
+  quota). Elsewhere: Gemini API, OpenRouter or Vertex AI (highest quality, native one-call layer
+  decomposition, up to 8K), the Antigravity CLI, Codex's image generation, or a manual hand-off with copy-paste prompts. When a
   free and a paid route compete, it asks.
 - **Reads your design.** CSS variables, Tailwind v3/v4 themes, shadcn, oklch/hsl colours converted to hex,
   fonts, dark mode, and your existing illustrations as style references; a palette swatch goes to the model.
@@ -41,7 +41,7 @@ git clone https://github.com/hlibsuslov/web-parallax-studio ~/.gemini/config/ski
 pip install -r <skill folder>/requirements.txt
 ```
 
-Python 3.10+. Optional: `GEMINI_API_KEY` (paid tier) for the API route, Node for `svgo`, `opencv-python`
+Python 3.10+. Optional: `GEMINI_API_KEY` (paid tier) or `OPENROUTER_API_KEY` for the API routes, Node for `svgo`, `opencv-python`
 and `ffmpeg` for MP4 output.
 
 ## Use

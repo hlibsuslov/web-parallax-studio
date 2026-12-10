@@ -60,29 +60,46 @@ def resize_to(arr: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     return np.clip(out, 0, 1)
 
 
-def alpha_bleed(arr: np.ndarray, iterations: int = 24) -> np.ndarray:
+def _push_pull(rgb: np.ndarray, weight: np.ndarray) -> np.ndarray:
+    """Fill pixels with weight 0 from a pyramid of weighted averages (linear time, smooth far fill)."""
+    if min(rgb.shape[:2]) <= 1 or weight.min() > 0:
+        return rgb
+    h, w = weight.shape
+    ph, pw = h + h % 2, w + w % 2
+    pr = np.zeros((ph, pw, 3), np.float32)
+    pwt = np.zeros((ph, pw), np.float32)
+    pr[:h, :w] = rgb * weight[..., None]
+    pwt[:h, :w] = weight
+    sr = pr.reshape(ph // 2, 2, pw // 2, 2, 3).sum(axis=(1, 3))
+    sw = pwt.reshape(ph // 2, 2, pw // 2, 2).sum(axis=(1, 3))
+    coarse_w = np.minimum(sw, 1.0)
+    coarse = np.where(sw[..., None] > 0, sr / np.maximum(sw[..., None], 1e-6), 0)
+    coarse = _push_pull(coarse, coarse_w)
+    up = np.repeat(np.repeat(coarse, 2, axis=0), 2, axis=1)[:h, :w]
+    return np.where(weight[..., None] > 0, rgb, up)
+
+
+def alpha_bleed(arr: np.ndarray, iterations: int = 6) -> np.ndarray:
     """Extend edge colours into fully transparent pixels so resampling and lossy codecs never pull in
-    black or white from the empty area (the classic halo around cut-outs)."""
+    black or white from the empty area (the classic halo around cut-outs). A few exact neighbour passes
+    keep the first pixels crisp; a push-pull pyramid fills the rest in linear time."""
     out = arr.copy()
     known = out[..., 3] > ALPHA_EMPTY / 255.0
-    rgb = np.where(known[..., None], out[..., :3], 0)
+    if known.all() or not known.any():
+        return out
+    rgb = np.where(known[..., None], out[..., :3], 0).astype(np.float32)
     weight = known.astype(np.float32)
     for _ in range(iterations):
-        if known.all():
-            break
         k_rgb = np.zeros_like(rgb)
         k_w = np.zeros_like(weight)
-        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)):
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
             k_rgb += np.roll(rgb * weight[..., None], (dy, dx), axis=(0, 1))
             k_w += np.roll(weight, (dy, dx), axis=(0, 1))
-        grow = (~known) & (k_w > 0)
+        grow = (weight == 0) & (k_w > 0)
         rgb[grow] = k_rgb[grow] / k_w[grow][:, None]
         weight[grow] = 1.0
-        known = known | grow
-    # Remaining far-away pixels get the mean edge colour.
-    if not known.all() and known.any():
-        rgb[~known] = rgb[known].mean(axis=0)
-    out[..., :3] = np.where((out[..., 3] > ALPHA_EMPTY / 255.0)[..., None], out[..., :3], rgb)
+    rgb = _push_pull(rgb, weight)
+    out[..., :3] = np.where(known[..., None], out[..., :3], rgb)
     return out
 
 
@@ -101,11 +118,24 @@ def clean_trace_alpha(arr: np.ndarray) -> np.ndarray:
     return out
 
 
+def _dilate_axis(mask: np.ndarray, radius: int, axis: int) -> np.ndarray:
+    cs = np.cumsum(mask, axis=axis, dtype=np.int32)
+    pad = [(0, 0), (0, 0)]
+    pad[axis] = (radius + 1, radius)
+    cs = np.pad(cs, pad, mode="edge")
+    n = mask.shape[axis]
+    hi = np.take(cs, np.arange(2 * radius + 1, 2 * radius + 1 + n), axis=axis)
+    lo = np.take(cs, np.arange(0, n), axis=axis)
+    # The padded head repeats cs[0] instead of 0; subtract the true prefix there.
+    lo = np.where(np.expand_dims(np.arange(n) < radius + 1, 1 - axis), 0, lo)
+    return (hi - lo) > 0
+
+
 def dilate(mask: np.ndarray, radius: int) -> np.ndarray:
+    """Binary dilation by a (2r+1) square, separable and linear in r (box sums over cumulative sums)."""
     if radius <= 0:
         return mask
-    im = Image.fromarray((mask * 255).astype(np.uint8), "L").filter(ImageFilter.MaxFilter(radius * 2 + 1))
-    return np.asarray(im) > 127
+    return _dilate_axis(_dilate_axis(mask.astype(bool), radius, 0), radius, 1)
 
 
 def touches_edge(arr: np.ndarray, margin: int = 2) -> bool:

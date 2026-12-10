@@ -76,7 +76,8 @@ def scene_report(task_dir: Path) -> dict:
             issues.append(f"{meta['id']}: the plate must be fully opaque")
         if i > 0 and rec["transparent_pct"] < 1.0:
             issues.append(f"{meta['id']}: no transparency; re-extract it as a true RGBA layer")
-        if i > 0 and rec["transparent_pct"] > 99.8:
+        # Small elements (birds, sparks) are legitimately tiny; only a near-empty layer is a miss.
+        if i > 0 and (a > 0.5).sum() < 0.0002 * a.size:
             issues.append(f"{meta['id']}: almost empty; the model dropped this element")
         limit = PLATE_DRIFT_MAX if i == 0 else LAYER_DRIFT_MAX
         if rec["drift_mae"] is not None and rec["drift_mae"] > limit:
