@@ -240,10 +240,13 @@ def complete(jobs: list[dict]) -> bool:
 
 def summary(data: dict, stopped_on_quota: bool = False) -> dict:
     jobs = data["jobs"]
-    return {
+    res = {
         "ok": complete(jobs),
         "stopped_on_quota": stopped_on_quota,
         "jobs": [{k: j[k] for k in ("id", "kind", "status", "error", "notes", "outputs") if j.get(k)} for j in jobs],
         "generated_with": sorted({f"{j['provenance']['model']} via {j['provenance']['route']} "
                                   f"(model check: {j['provenance']['check']})" for j in jobs if j.get("provenance")}),
     }
+    if res["ok"] and data.get("next"):
+        res["next"] = data["next"]
+    return res

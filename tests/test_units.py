@@ -47,6 +47,22 @@ class Prompts(unittest.TestCase):
                     plan.validate({**helpers.PLAN, "safe_area": area}, Path(d))
             plan.validate({**helpers.PLAN, "safe_area": [0.5, 0.1, 0.45, 0.8]}, Path(d))
 
+    def test_scene_from_a_brief_stops_after_the_source(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d)
+            p = {"kind": "scene", "name": "x", "aspect_ratio": "16:9", "brief": "floating islands, far to near"}
+            (t / "plan.json").write_text(json.dumps(p))
+            built = plan.build(t)
+            self.assertEqual([j["id"] for j in built["jobs"]], ["source"])
+            self.assertIn("Look at original_clean.png", built["next"])
+            Image.new("RGB", (64, 36)).save(t / "original_clean.png")
+            with self.assertRaisesRegex(plan.PlanError, "2..7 layers"):
+                plan.build(t)  # with the image in place, layers are required
+            (t / "plan.json").write_text(json.dumps({**p, "layers": helpers.PLAN["layers"]}))
+            ids = [j["id"] for j in plan.build(t)["jobs"]]
+            self.assertEqual(ids[0], "decompose")
+            self.assertNotIn("source", ids)
+
     def test_depth_photo_from_a_brief(self):
         with tempfile.TemporaryDirectory() as d:
             p = {"kind": "depth-photo", "name": "cafe", "aspect_ratio": "3:2", "brief": "a sunlit cafe corner"}

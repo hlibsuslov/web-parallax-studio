@@ -96,7 +96,9 @@ def validate(plan: dict, task_dir: Path) -> None:
         raise PlanError(f"aspect_ratio must be one of {list(ASPECT_RATIOS)}")
     if plan.get("image_size", "2K") not in IMAGE_SIZES:
         raise PlanError(f"image_size must be one of {IMAGE_SIZES}")
-    if kind == "scene":
+    if kind == "scene" and not plan.get("source") and not plan.get("brief"):
+        raise PlanError("a scene needs a source image or a brief to generate one")
+    if kind == "scene" and (plan.get("layers") or (task_dir / "original_clean.png").is_file()):
         layers = plan.get("layers") or []
         if not 2 <= len(layers) <= 7:
             raise PlanError("a scene needs 2..7 layers (plate + 1..6 transparent layers)")
@@ -111,8 +113,6 @@ def validate(plan: dict, task_dir: Path) -> None:
         _check_ids([l.get("id") for l in layers], "layer")
         if not all(isinstance(l.get("describe"), str) and l["describe"].strip() for l in layers):
             raise PlanError("every layer needs a describe: what exactly it holds")
-        if not plan.get("source") and not plan.get("brief"):
-            raise PlanError("a scene needs a source image or a brief to generate one")
         for lay in layers:
             _check_motion(lay)
     if kind == "elements":
@@ -227,11 +227,19 @@ def layer_prompt(layers: list[dict], i: int) -> str:
                      PIXEL_LOCK])
 
 
+LOOK_FIRST = ("Look at original_clean.png before planning layers: a generated image never matches its brief "
+              "exactly. Write plan.json `layers` for the planes this image actually has (and `safe_area` around "
+              "its subject), then run `plan` again and `run` the decomposition.")
+
+
 def scene_jobs(plan: dict, has_source: bool) -> list[dict]:
+    if not has_source:
+        # Decomposition waits until the agent has looked at the generated image and planned its real planes.
+        return [scene_image_job(plan)]
     layers = plan["layers"]
-    jobs = [] if has_source else [scene_image_job(plan)]
+    jobs = []
     outs = [f"layers/{l['id']}.png" for l in layers]
-    after = [] if has_source else ["source"]
+    after: list[str] = []
     jobs.append(_base_job(plan, id="decompose", kind="decompose", route="api", prompt=decompose_prompt(layers),
                           refs=["original_clean.png"], outputs=outs, depends_on=after))
     for i, lay in enumerate(layers):
@@ -286,10 +294,16 @@ def build(task_dir: Path) -> dict:
         jobs = [depth_job(plan, [])]
     else:  # a depth photo from a brief: the image first, then its depth map
         jobs = [scene_image_job(plan), depth_job(plan, ["source"])]
-    write_json(task_dir / "jobs.json", {"kind": kind, "jobs": jobs})
+    data = {"kind": kind, "jobs": jobs}
+    if kind == "scene" and not has_source:
+        data["next"] = LOOK_FIRST
+    write_json(task_dir / "jobs.json", data)
     (task_dir / "prompts.md").write_text(render_prompts_md(plan, jobs), encoding="utf-8")
-    return {"jobs": [{"id": j["id"], "kind": j["kind"], "route": j.get("route"), "outputs": j["outputs"]} for j in jobs],
-            "prompts_md": str(task_dir / "prompts.md")}
+    res = {"jobs": [{"id": j["id"], "kind": j["kind"], "route": j.get("route"), "outputs": j["outputs"]} for j in jobs],
+           "prompts_md": str(task_dir / "prompts.md")}
+    if data.get("next"):
+        res["next"] = data["next"]
+    return res
 
 
 def render_prompts_md(plan: dict, jobs: list[dict]) -> str:
@@ -298,7 +312,7 @@ def render_prompts_md(plan: dict, jobs: list[dict]) -> str:
            f"`{GEMINI_MODEL}`; in Antigravity or the Gemini app use them only when they show that {MODEL_NAME} "
            "answers. Attach the listed reference files, save each result under the listed output path, then run "
            "`wps.py collect --route manual` (or `--route antigravity-host`).", ""]
-    if plan["kind"] == "scene":
+    if plan["kind"] == "scene" and any(j["kind"] == "decompose" for j in jobs):
         out += ["| Layer | Role | z | Content |", "|---|---|---|---|"]
         out += [f"| {l['id']} | {l.get('role', 'layer')} | {l['z']} | {l['describe']} |" for l in plan["layers"]]
         out += ["", "Either the **api** job (one call returns every layer) or the **per-layer** jobs (one call per "
