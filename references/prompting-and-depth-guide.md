@@ -20,13 +20,13 @@
 
 ## 3. 3D Depth Intensity Presets (`low` / `medium` / `high`, Default: `high`)
 
-| Tier | Python 2.5D Renderer (`scene_config.json`) | CSS/HyperFrames 3D Poster (`DEPTH_PRESETS`) | Optical & Shadow Polish |
+| Tier | Camera & Zoom (`scene_config.json`) | Optical DOF (`L1 blur_sigma`) | Best For |
 | :--- | :--- | :--- | :--- |
-| **`low`（低）** | `amp_x: 24`, `amp_y: 8`, `dolly_z: 36`, `yaw_deg: -0.9`, `base_zoom: 1.10` | `L1: ±22px`, `L2: ±16px`, `sideRy: -16°`, `explodeZ: ±45px` | `L1 blur: 0.6px`, `shadowShift: ±10px` |
-| **`medium`（中）** | `amp_x: 44`, `amp_y: 14`, `dolly_z: 68`, `yaw_deg: -1.55`, `base_zoom: 1.14` | `L1: ±38px`, `L2: ±26px`, `sideRy: -24°`, `explodeZ: ±76px` | `L1 blur: 1.0px`, `shadowShift: ±19px` |
-| **`high`（高 · 默认）** | `amp_x: 68`, `amp_y: 22`, `dolly_z: 105`, `yaw_deg: -2.2`, `base_zoom: 1.22` | `L1: ±54px`, `L2: ±38px`, `sideRy: -32°`, `explodeZ: ±105px` + Reverse Dolly-Zoom (`L1: 1.28→1.20`, `L2: 1.14→1.26`) | `L1 blur: 1.5px`, `shadowShift: ±28px`, true 3D Z-plate explosion |
+| **`low`（低）** | `amp_x: 24`, `amp_y: 8`, `dolly_z: 36`, `yaw_deg: -0.9`, `base_zoom: 1.10` | `0.6` | Tight-framed portraits, subtle ambient drift |
+| **`medium`（中）** | `amp_x: 44`, `amp_y: 14`, `dolly_z: 68`, `yaw_deg: -1.55`, `base_zoom: 1.14` | `1.0` | Balanced cinematic 2.5D scenes |
+| **`high`（高 · 默认）** | `amp_x: 68`, `amp_y: 22`, `dolly_z: 105`, `yaw_deg: -2.2`, `base_zoom: 1.22` | `1.5` | Dramatic anime, fantasy, and deep landscape showcases |
 
-## 4. Standard `scene_config.json` Template
+## 4. Standard `scene_config.json` Template (Default: `high`)
 
 ```json
 {
@@ -35,15 +35,15 @@
   "fps": 60,
   "duration": 8.0,
   "focal_length": 1400.0,
-  "base_zoom": 1.13,
+  "base_zoom": 1.22,
   "vignette": 0.15,
   "output_name": "parallax_25d_60fps.mp4",
   "camera": {
-    "amp_x": 44.0,
-    "amp_y": 14.0,
-    "dolly_z": 68.0,
-    "yaw_deg": -1.55,
-    "pitch_deg": 0.55
+    "amp_x": 68.0,
+    "amp_y": 22.0,
+    "dolly_z": 105.0,
+    "yaw_deg": -2.2,
+    "pitch_deg": 0.75
   },
   "fx": {
     "type": "embers",
@@ -51,7 +51,7 @@
     "seed": 42
   },
   "layers": [
-    { "file": "L1.png", "z": 2400, "blur_sigma": 0.8 },
+    { "file": "L1.png", "z": 2400, "blur_sigma": 1.5 },
     { "file": "L2.png", "z": 1500, "motion": { "bob_y": 8.0, "bob_y_freq": 2.0, "alpha_pulse": 0.12 } },
     { "file": "L3.png", "z": 960,  "motion": { "bob_y": 5.0, "rot_deg": 0.7, "rot_pivot": [0.5, 0.7] } },
     { "file": "L4.png", "z": 620 }
