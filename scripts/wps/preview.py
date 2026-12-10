@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 
 from .export import RUNTIME_DIR
+from .plan import SAFE_ID
 from .util import read_json
 
 PAGE = """<!DOCTYPE html>
@@ -68,15 +69,24 @@ def sections_for(scene: dict, rel: str) -> list[str]:
 
 def write(task_dir: Path) -> dict:
     plan = read_json(task_dir / "plan.json")
-    web = task_dir / "web"
-    scene_dir = web / plan.get("name", "scene")
+    name = str(plan.get("name", "scene"))
+    if not SAFE_ID.match(name):
+        raise SystemExit(f"plan name {name!r} is not a safe folder name")
+    web = (task_dir / "web").resolve()
+    scene_dir = web / name
     last = web / "last_export.json"
     if last.is_file():
-        exported = Path(read_json(last)["out_dir"])
-        if exported.resolve() != scene_dir.resolve():
+        exported = Path(read_json(last)["out_dir"]).resolve()
+        if exported != scene_dir:
+            if not (exported / "scene.json").is_file():
+                raise SystemExit(f"last export {exported} holds no scene.json")
             # Exported into the project (--dest): mirror it here so one folder serves the preview.
-            shutil.rmtree(scene_dir, ignore_errors=True)
-            shutil.copytree(exported, scene_dir)
+            # Only a previous mirror of ours (a folder with scene.json directly in web/) is replaced.
+            if scene_dir.exists():
+                if scene_dir.parent != web or scene_dir.is_symlink() or not (scene_dir / "scene.json").is_file():
+                    raise SystemExit(f"refusing to replace {scene_dir}")
+                shutil.rmtree(scene_dir)
+            shutil.copytree(exported, scene_dir, symlinks=False)
     scene = read_json(scene_dir / "scene.json")
     shutil.copy2(RUNTIME_DIR / "parallax-scene.js", web / "parallax-scene.js")
     rel = os.path.relpath(scene_dir / "scene.json", web).replace("\\", "/")

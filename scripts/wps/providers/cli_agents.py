@@ -14,6 +14,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from ..util import ref_file, safe_argv
 from .gemini import ProviderError
 
 IMAGE_EXTS = {".png", ".webp", ".jpg", ".jpeg"}
@@ -67,10 +68,10 @@ def run_codex(job: dict, task_dir: Path) -> list[Path]:
     out_name = Path(job["outputs"][0]).name
     cmd = [exe, "exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-C", str(task_dir)]
     for ref in job.get("refs", []):
-        cmd += ["-i", str(task_dir / ref)]
+        cmd += ["-i", str(ref_file(task_dir, ref))]
     cmd.append("-")
     start = time.time()
-    r = subprocess.run(cmd, input=brief(job, out_name), capture_output=True, text=True, encoding="utf-8",
+    r = subprocess.run(safe_argv(cmd), input=brief(job, out_name), capture_output=True, text=True, encoding="utf-8",
                        timeout=TIMEOUT_S)
     thread_id = None
     for line in r.stdout.splitlines():
@@ -97,11 +98,11 @@ def run_agy(job: dict, task_dir: Path) -> list[Path]:
     out_name = Path(job["outputs"][0]).name
     prompt = brief(job, out_name) + (
         f"\nAfter generating, copy the image file into this folder: {out_dir}"
-        + ("\nReference images: " + ", ".join(str(task_dir / r) for r in job["refs"]) if job.get("refs") else "")
+        + ("\nReference images: " + ", ".join(str(ref_file(task_dir, r)) for r in job["refs"]) if job.get("refs") else "")
     )
     start = time.time()
     try:
-        r = subprocess.run([exe, "-p", prompt, "--output-format", "json", "--print-timeout", str(TIMEOUT_S)],
+        r = subprocess.run(safe_argv([exe, "-p", prompt, "--output-format", "json", "--print-timeout", str(TIMEOUT_S)]),
                            cwd=task_dir, capture_output=True, text=True, encoding="utf-8",
                            timeout=TIMEOUT_S + 60, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:

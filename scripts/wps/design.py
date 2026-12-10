@@ -26,6 +26,7 @@ MOTION_LIBS = ["motion", "framer-motion", "gsap", "three", "@react-three/fiber",
 
 def walk(root: Path, exts: set[str], limit: int = 4000):
     count = 0
+    root_resolved = root.resolve()
     stack = [root]
     while stack:
         d = stack.pop()
@@ -37,7 +38,7 @@ def walk(root: Path, exts: set[str], limit: int = 4000):
             if p.is_dir():
                 if p.name not in SKIP_DIRS and not p.name.startswith(".") and not p.is_symlink():
                     stack.append(p)
-            elif p.suffix.lower() in exts:
+            elif p.suffix.lower() in exts and not p.is_symlink() and root_resolved in p.resolve().parents:
                 yield p
                 count += 1
                 if count >= limit:

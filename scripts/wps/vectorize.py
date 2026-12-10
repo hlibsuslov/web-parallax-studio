@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
 
+from .util import UnsafeInput, safe_argv
+
 
 def available() -> bool:
     try:
@@ -120,7 +122,11 @@ def minify(svg_path: Path) -> bool:
     svgo = shutil.which("svgo") or shutil.which("svgo.cmd")
     if not svgo:
         return False
-    r = subprocess.run([svgo, "--multipass", "-i", str(svg_path), "-o", str(svg_path)],
+    try:
+        argv = safe_argv([svgo, "--multipass", "-i", str(svg_path), "-o", str(svg_path)])
+    except UnsafeInput:
+        return False
+    r = subprocess.run(argv,
                        capture_output=True, text=True, timeout=180)
     return r.returncode == 0
 

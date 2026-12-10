@@ -53,7 +53,7 @@ class Validation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             src = Path(d) / "a.png"
             Image.new("RGB", (800, 600)).save(src)
-            t = Path(task.init_task(Path(d), src, "x", "s")["task_dir"])
+            t = Path(task.init_task(Path(d), src, "x", "20261210_000003")["task_dir"])
             (t / "plan.json").write_text(json.dumps(self._plan(aspect_ratio="16:9")))
             plan.build(t)
             ratios = {j["aspect_ratio"] for j in json.loads((t / "jobs.json").read_text())["jobs"]}

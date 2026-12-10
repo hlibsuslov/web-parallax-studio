@@ -45,6 +45,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--provider", required=True, choices=["gemini", "vertex", "openrouter", "codex", "agy"])
     p.add_argument("--only", help="comma-separated job ids")
     p.add_argument("--force", action="store_true")
+    p.add_argument("--allow-agent-cli", action="store_true",
+                   help="required for --provider agy: it starts a full agent without a sandbox flag")
     p = sub.add_parser("export")
     p.add_argument("--task", required=True)
     p.add_argument("--dest")
@@ -73,6 +75,10 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     elif a.cmd == "run":
         from wps import jobs
+        if a.provider == "agy" and not a.allow_agent_cli:
+            emit({"ok": False, "error": "--provider agy starts an unsandboxed Antigravity agent with the job "
+                  "prompt; ask the user, then pass --allow-agent-cli"})
+            return 2
         res = jobs.run(task, a.provider, set(a.only.split(",")) if a.only else None, a.force)
     elif a.cmd == "collect":
         from wps import jobs

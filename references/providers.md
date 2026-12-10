@@ -69,7 +69,8 @@ the generated file into `_agy_out/`. Caveats: the image subagent writes its own 
 (pixel-lock wording can soften), results are ~1K, and headless `agy -p` has hung without a TTY on some
 versions. `run` times out cleanly and reports; fall back to `manual`. The skill never adds
 `--dangerously-skip-permissions`; if `agy` blocks on a permission prompt, tell the user and let them
-decide.
+decide. Because `agy` is a full agent without a sandbox switch, `run --provider agy` refuses to start
+without `--allow-agent-cli`: pass it only after the user agreed to this route.
 
 ## codex
 

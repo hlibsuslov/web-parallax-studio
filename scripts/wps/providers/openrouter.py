@@ -10,10 +10,33 @@ import base64
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .gemini import ProviderError, _mime, _with_retries
+from ..util import ref_file
+from .gemini import MAX_RESPONSE_BYTES, ProviderError, _mime, _with_retries
+
+# Signed result URLs OpenRouter may return instead of inline data; nothing else is fetched.
+ALLOWED_HOSTS = ("storage.googleapis.com", "openrouter.ai")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _fetch_result(url: str) -> tuple[str, bytes]:
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if urllib.parse.urlsplit(url).scheme != "https" or not any(host == h or host.endswith("." + h) for h in ALLOWED_HOSTS):
+        raise ProviderError(f"refusing to fetch image from unexpected host: {host}")
+    opener = urllib.request.build_opener(_NoRedirect)
+    with opener.open(url, timeout=120) as r:
+        data = r.read(MAX_IMAGE_BYTES + 1)
+        kind = r.headers.get_content_type()
+    if len(data) > MAX_IMAGE_BYTES:
+        raise ProviderError("image download exceeds 64 MB")
+    return kind, data
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
 MODEL = os.environ.get("WPS_OPENROUTER_MODEL", "google/gemini-nano-banana-3")
@@ -30,7 +53,8 @@ def _data_url(path: Path) -> str:
 
 
 def build_request(job: dict, task_dir: Path) -> dict:
-    content: list[dict] = [{"type": "image_url", "image_url": {"url": _data_url(task_dir / r)}} for r in job.get("refs", [])]
+    content: list[dict] = [{"type": "image_url", "image_url": {"url": _data_url(ref_file(task_dir, r))}}
+                           for r in job.get("refs", [])]
     if job["kind"] != "upscale":
         content.append({"type": "text", "text": job["prompt"]})
     cfg: dict = {"image_size": job.get("image_size", "2K")}
@@ -53,13 +77,9 @@ def parse_images(resp: dict) -> list[tuple[str, bytes]]:
             url = (img.get("image_url") or {}).get("url", "")
             if url.startswith("data:"):
                 head, data = url.split(",", 1)
-                out.append((head[5:].split(";")[0], base64.b64decode(data)))
-            elif url.startswith("https://"):
-                with urllib.request.urlopen(url, timeout=120) as r:
-                    data = r.read(MAX_IMAGE_BYTES + 1)
-                if len(data) > MAX_IMAGE_BYTES:
-                    raise ProviderError("image download exceeds 64 MB")
-                out.append((r.headers.get_content_type(), data))
+                out.append((head[5:].split(";")[0], base64.b64decode(data, validate=True)))
+            elif url:
+                out.append(_fetch_result(url))
     return out
 
 
@@ -75,7 +95,10 @@ def run(job: dict, task_dir: Path) -> tuple[list[tuple[str, bytes]], dict]:
             "X-Title": "web-parallax-studio"})
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
-                return json.loads(r.read())
+                raw = r.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise ProviderError("response larger than 512 MB")
+            return json.loads(raw)
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:800]
             raise ProviderError(f"HTTP {e.code}: {detail}", status=e.code, retryable=e.code in (500, 502, 503, 504),

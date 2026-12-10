@@ -49,8 +49,13 @@ def init_task(base_dir: Path, image: Path | None, name: str | None, stamp: str |
     if name and not re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", name):
         raise SystemExit("--name must be kebab-case: letters, digits, '-' or '_'")
     stamp = stamp or datetime.now().strftime("%Y%m%d_%H%M%S")
+    if not re.fullmatch(r"\d{8}_\d{6}", stamp):
+        raise SystemExit("--timestamp must look like YYYYMMDD_HHMMSS")
     folder = f"{stamp}_{name}" if name else stamp
-    task_dir = (Path(base_dir).expanduser() / folder).resolve()
+    base = Path(base_dir).expanduser().resolve()
+    task_dir = (base / folder).resolve()
+    if task_dir.parent != base:
+        raise SystemExit("task folder must sit directly in --base-dir")
     for sub in SUBDIRS:
         (task_dir / sub).mkdir(parents=True, exist_ok=True)
 

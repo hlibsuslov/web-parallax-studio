@@ -16,12 +16,15 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from ..util import ref_file, safe_argv
+
 MODEL = os.environ.get("WPS_GEMINI_MODEL", "gemini-nano-banana-3")
 INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 API_REVISION = "2026-05-20"
 VERTEX_URL = ("https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/"
               "publishers/google/models/{model}:generateContent")
 TIMEOUT_S = 900
+MAX_RESPONSE_BYTES = 512 * 1024 * 1024
 KEY_VARS = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
 
 
@@ -47,10 +50,14 @@ def image_part(path: Path) -> dict:
     return {"type": "image", "mime_type": _mime(path), "data": base64.b64encode(Path(path).read_bytes()).decode()}
 
 
+def _refs(job: dict, task_dir: Path) -> list[Path]:
+    return [ref_file(task_dir, r) for r in job.get("refs", [])]
+
+
 def build_request(job: dict, task_dir: Path) -> dict:
     """Interactions API body for one job. Pure function, unit-tested."""
     kind = job["kind"]
-    parts = [image_part(task_dir / r) for r in job.get("refs", [])]
+    parts = [image_part(p) for p in _refs(job, task_dir)]
     if kind != "upscale":
         parts.append({"type": "text", "text": job["prompt"]})
 
@@ -86,7 +93,7 @@ def parse_images(resp: dict) -> list[tuple[str, bytes]]:
             continue
         for block in step.get("content", []):
             if block.get("type") == "image" and block.get("data"):
-                out.append((block.get("mime_type", "image/png"), base64.b64decode(block["data"])))
+                out.append((block.get("mime_type", "image/png"), base64.b64decode(block["data"], validate=True)))
     return out
 
 
@@ -100,7 +107,10 @@ def _post(url: str, body: dict, headers: dict) -> dict:
                                  headers={"Content-Type": "application/json", **headers})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
-            return json.loads(r.read())
+            raw = r.read(MAX_RESPONSE_BYTES + 1)
+        if len(raw) > MAX_RESPONSE_BYTES:
+            raise ProviderError("response larger than 512 MB")
+        return json.loads(raw)
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:800]
         raise ProviderError(f"HTTP {e.code}: {detail}", status=e.code,
@@ -141,7 +151,7 @@ def run_interactions(job: dict, task_dir: Path) -> dict:
 def build_vertex_request(job: dict, task_dir: Path) -> dict:
     kind = job["kind"]
     parts = [{"inlineData": {"mimeType": p["mime_type"], "data": p["data"]}}
-             for p in (image_part(task_dir / r) for r in job.get("refs", []))]
+             for p in (image_part(r) for r in _refs(job, task_dir))]
     if kind != "upscale":
         parts.append({"text": job["prompt"]})
     image_config: dict = {"imageSize": job.get("image_size", "2K"),
@@ -168,7 +178,7 @@ def parse_vertex_images(resp: dict) -> list[tuple[str, bytes]]:
             if part.get("thought"):
                 continue
             if "inlineData" in part:
-                out.append((part["inlineData"].get("mimeType", "image/png"), base64.b64decode(part["inlineData"]["data"])))
+                out.append((part["inlineData"].get("mimeType", "image/png"), base64.b64decode(part["inlineData"]["data"], validate=True)))
             elif "fileData" in part:
                 out.append((part["fileData"].get("mimeType", "image/png"), _gcs_download(part["fileData"]["fileUri"])))
     return out
@@ -184,7 +194,7 @@ def _gcloud() -> str:
 def _gcs_download(uri: str) -> bytes:
     if not re.fullmatch(r"gs://[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+", uri):
         raise ProviderError(f"refusing unexpected file URI from the response: {uri[:120]}")
-    r = subprocess.run([_gcloud(), "storage", "cat", uri], capture_output=True, timeout=300)
+    r = subprocess.run(safe_argv([_gcloud(), "storage", "cat", uri]), capture_output=True, timeout=300)
     if r.returncode != 0:
         raise ProviderError(f"Cannot read {uri}: {r.stderr.decode(errors='replace')[:300]}")
     return r.stdout
@@ -194,7 +204,7 @@ def run_vertex(job: dict, task_dir: Path) -> dict:
     project = os.environ.get("GOOGLE_CLOUD_PROJECT")
     if not project:
         raise ProviderError("Set GOOGLE_CLOUD_PROJECT for Vertex AI.")
-    tok = subprocess.run([_gcloud(), "auth", "application-default", "print-access-token"],
+    tok = subprocess.run(safe_argv([_gcloud(), "auth", "application-default", "print-access-token"]),
                          capture_output=True, text=True, timeout=60)
     if tok.returncode != 0:
         raise ProviderError("No Vertex credentials: run `gcloud auth application-default login`.")

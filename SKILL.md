@@ -87,7 +87,8 @@ Done when: `plan` returns the job list and `prompts.md` exists.
 ## 5. Generate
 
 - Scripted routes (`gemini`, `vertex`, `openrouter`, `codex`, `agy`):
-  `python <SKILL>/scripts/wps.py run --task <task_dir> --provider <route>`.
+  `python <SKILL>/scripts/wps.py run --task <task_dir> --provider <route>`. `agy` also needs
+  `--allow-agent-cli`, given only once the user accepted that route (it runs an unsandboxed agent).
   A scene decomposes in one call; if the layer count comes back wrong, `run` falls back to one call
   per layer by itself.
 - `antigravity-host`: you are inside Antigravity. For each pending job in `jobs.json` (scenes: the
