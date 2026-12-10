@@ -4,6 +4,40 @@ Work log for agents picking the project up. Newest entry first.
 
 ---
 
+## 2026-12-10 23:10 — refocus on layered depth, Nano Banana 3 only, real-scene QA, showcase site
+
+**Done** (branch `refine-layered-depth`)
+- Nano Banana 3 is the only image model: pinned ids, no env/job/plan overrides, OpenRouter responses must
+  report the model, Codex image route and the dead upscale/svg tasks removed, route preflight, per-file
+  provenance, `collect --route antigravity-host|manual`.
+- Removed `turntable`/`frames`, loose elements (elements need `place` + `z`) and `tilt3d`/`popout`; old plans
+  and scenes get a migration message. Every CLI error is one JSON object.
+- Runtime: lazy loading, no layout shift with a poster child, cover crops keep `scene.safe`, stage takes no
+  pointer events. Browser tests (Playwright, optional) for edges, 360 px, reduced motion, lazy, CLS.
+- Six real scenes through OpenRouter (~$4 incl. retries). Fixes found on them: brief scenes stop after the
+  source so the agent plans the planes it sees; depth-step classification measured on real scenes
+  (connected 0.08-0.11, free 0.22-0.67); `motion` keeps living layers free; `stabilize` leaves clean plates
+  alone and never restores removed shadows; tonal drift vs misalignment by edge correlation; occlusion fill
+  only for connected surfaces; readable QA grid; keep-alive-only responses retried; `depth-photo` from a brief;
+  `video --task` renders the scene's own planes.
+- Docs rewritten (SKILL, README, references, evals); new demos in `docs/media/`.
+- Showcase: private repo `hlibsuslov/web-parallax-studio-site` (`C:\Projects\web-parallax-studio-site`), live at
+  https://web-parallax-studio.hlixli.com (hetzner-8gb, 127.0.0.1:8084 behind Caddy, engine manifest
+  `~/deploy/registry/web-parallax-studio-site.yml`, `web-parallax-studio-site-autodeploy.timer`).
+
+**Next**
+- Codex `-Cyber` review of the branch, then PR to `main`.
+- Known gaps: faint plate traces under moved lanterns; contact shadows can leave with the plate; reflections
+  of free elements stay on the surface layer.
+
+**Open questions**
+- None.
+
+**Who and when**
+- Claude Code, 2026-12-10 23:10.
+
+---
+
 ## 2026-12-10 19:30 — real generations, hybrid renderer, reviews, publishing
 
 **Done**

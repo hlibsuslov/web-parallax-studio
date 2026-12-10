@@ -1,10 +1,13 @@
-# 2.5D parallax video (MP4)
+# 2.5D parallax video (MP4), a secondary output
 
-The upstream renderer (banana3-25d-parallax by @maobao_ai) turns the same layers into a 60 fps seamless
-loop with a true-perspective camera. Use it for social posts or as a `<video>` fallback where scripts are
-not allowed. Needs `opencv-python` and `ffmpeg` on PATH.
+The upstream renderer (banana3-25d-parallax by @maobao_ai) turns a finished scene's own planes into a 60 fps
+seamless loop with a true-perspective camera, for social posts or as a `<video>` fallback where scripts are
+not allowed. It renders the same layers the web export uses; it never generates new imagery. Needs
+`opencv-python` and `ffmpeg` on PATH.
 
-Write `<task_dir>/scene_config.json`; layers resolve against `<task_dir>/layers/`:
+`wps.py video --task <task_dir>` writes `<task_dir>/scene_config.json` from `plan.json` when it is missing
+(medium camera, the scene's aspect ratio, no particles), then renders. Tune the file and run again; layers
+resolve against `<task_dir>/layers/`:
 
 ```json
 {
@@ -23,10 +26,10 @@ Write `<task_dir>/scene_config.json`; layers resolve against `<task_dir>/layers/
 
 Depth presets: `low` (amp_x 24, amp_y 8, dolly_z 36, yaw -0.9, base_zoom 1.10, plate blur 0.6), `medium`
 (44, 14, 68, -1.55, 1.14, 1.0), `high` (68, 22, 105, -2.2, 1.22, 1.5). Keep `base_zoom` high enough that
-no black edge enters the frame. FX: `embers`, `fairy_motes`, `stars`, `rain`, `none`.
+no black edge enters the frame. FX (`none` by default; use sparingly, they are not part of the scene): `embers`, `fairy_motes`, `stars`, `rain`.
 
 ```bash
-python <SKILL>/scripts/wps.py video --config <task_dir>/scene_config.json
+python <SKILL>/scripts/wps.py video --task <task_dir>
 ```
 
 Check `qa/qa_video_keyframes.png` (0, 25, 50, 75% of the loop) for edges and depth separation, then
