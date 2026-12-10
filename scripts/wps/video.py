@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
 """60fps true-perspective 2.5D parallax MP4 renderer (from upstream banana3-25d-parallax by @maobao_ai).
 
-Reads scene_config.json in the task folder; layers resolve against <task>/layers/. See references/video.md.
+A secondary output of a scene: it renders the same layers the web export uses, never new imagery.
+`wps.py video --task T` writes <task>/scene_config.json from plan.json when it is missing (tune it and run
+again); layers resolve against <task>/layers/. See references/video.md.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import shutil
 import subprocess
 from pathlib import Path
 
-import cv2
 import numpy as np
+
+try:
+    import cv2
+except ImportError:  # optional: only the MP4 output needs it
+    cv2 = None
 from PIL import Image, ImageDraw
 
 
@@ -145,7 +152,46 @@ def apply_fx(frame: np.ndarray, fx_type: str, particles: list[dict], t: float, t
     return np.clip(frame + layer * 0.42 + glow * 0.82, 0.0, 1.0)
 
 
-def render_from_config(cfg_path: Path) -> None:
+PRESET = {"width": 1920, "fps": 60, "duration": 8.0, "focal_length": 1400.0, "base_zoom": 1.14, "vignette": 0.12,
+          "camera": {"amp_x": 44.0, "amp_y": 14.0, "dolly_z": 68.0, "yaw_deg": -1.55, "pitch_deg": 0.55},
+          "fx": {"type": "none"}}
+
+
+def config_from_plan(task_dir: Path) -> dict:
+    """A medium-depth camera over the scene's own layers, at the source's aspect ratio."""
+    from .plan import kind_of
+    from .util import read_json
+
+    plan = read_json(task_dir / "plan.json")
+    if kind_of(plan) != "scene":
+        raise SystemExit("video renders the layers of a scene; this task is not a scene")
+    missing = [l["id"] for l in plan["layers"] if not (task_dir / "layers" / f"{l['id']}.png").is_file()]
+    if missing:
+        raise SystemExit(f"layers missing: {', '.join(missing)}; finish generation first")
+    with Image.open(task_dir / "layers" / f"{plan['layers'][0]['id']}.png") as im:
+        w, h = im.size
+    height = round(PRESET["width"] * h / w / 2) * 2
+    layers = [{"file": f"{l['id']}.png", "z": l["z"], **({"blur_sigma": 1.0} if i == 0 else {})}
+              for i, l in enumerate(plan["layers"])]
+    return {**PRESET, "height": height, "output_name": f"{plan.get('name', 'scene')}.mp4", "layers": layers}
+
+
+def _require_tools() -> None:
+    if cv2 is None or not shutil.which("ffmpeg"):
+        raise SystemExit("the MP4 renderer needs opencv-python (pip install opencv-python) and ffmpeg on PATH")
+
+
+def render_task(task_dir: Path) -> dict:
+    _require_tools()
+    cfg_path = task_dir / "scene_config.json"
+    written = not cfg_path.is_file()
+    if written:
+        cfg_path.write_text(json.dumps(config_from_plan(task_dir), indent=2) + "\n", encoding="utf-8")
+    return {"ok": True, "config": str(cfg_path), "config_written": written, **render_from_config(cfg_path)}
+
+
+def render_from_config(cfg_path: Path) -> dict:
+    _require_tools()
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     task_dir = cfg_path.parent
     layers_dir = task_dir / "layers"
@@ -265,10 +311,6 @@ def render_from_config(cfg_path: Path) -> None:
     qa_sheet = qa_dir / "qa_video_keyframes.png"
     sheet.save(qa_sheet)
 
-    print(json.dumps({
-        "ok": True,
-        "output_mp4": str(out_mp4),
-        "size_mb": round(out_mp4.stat().st_size / 1024 / 1024, 2),
-        "qa_keyframes": str(qa_sheet),
-    }, ensure_ascii=False, indent=2))
+    return {"output_mp4": str(out_mp4), "size_mb": round(out_mp4.stat().st_size / 1024 / 1024, 2),
+            "qa_keyframes": str(qa_sheet)}
 
