@@ -9,7 +9,7 @@ const clamp = (v, lo = -1, hi = 1) => Math.max(lo, Math.min(hi, v));
 
 const CSS = `
 :host { display: block; position: relative; overflow: hidden; contain: layout paint; isolation: isolate; }
-.stage { position: absolute; left: 50%; top: 50%; pointer-events: none; }
+.stage { position: absolute; left: 0; top: 0; pointer-events: none; }
 .mount { position: absolute; inset: 0; }
 .plane { position: absolute; inset: 0; will-change: transform; backface-visibility: hidden; }
 .plane picture, .plane img, .plane svg-img { position: absolute; display: block; }
@@ -17,6 +17,8 @@ const CSS = `
 .poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity .4s ease; }
 .poster.hidden { opacity: 0; pointer-events: none; }
 ::slotted(*) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* Without fit the poster child keeps sizing the host, so upgrading the element never collapses it (no CLS). */
+:host(:not([fit])) ::slotted(img) { position: relative; display: block; height: auto; }
 :host([data-live]) ::slotted(*) { visibility: hidden; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 `;
@@ -295,6 +297,12 @@ async function hybridRenderer(host, scene, base) {
   };
 }
 
+/** Centre of scene.safe ([x, y, w, h] fractions) or of the canvas. */
+function safeCenter(scene) {
+  const s = Array.isArray(scene.safe) && scene.safe.length === 4 && scene.safe.every(Number.isFinite) ? scene.safe : null;
+  return s ? [clamp(s[0] + s[2] / 2, 0, 1), clamp(s[1] + s[3] / 2, 0, 1)] : [0.5, 0.5];
+}
+
 // ---------- element ----------
 
 export class ParallaxScene extends Base {
@@ -307,7 +315,6 @@ export class ParallaxScene extends Base {
     style.textContent = CSS;
     this._stage = document.createElement("div");
     this._stage.className = "stage";
-    this._stage.style.transform = "translate(-50%, -50%)";
     // Children (e.g. a server-rendered poster <img>) show until the scene is live: LCP and no-JS fallback.
     this._root.append(style, document.createElement("slot"), this._stage);
     this._raf = 0;
@@ -326,10 +333,24 @@ export class ParallaxScene extends Base {
   }
 
   connectedCallback() {
-    this._mount();
+    if (this.getAttribute("loading") !== "lazy" || typeof IntersectionObserver === "undefined") {
+      this._mount();
+      return;
+    }
+    // Lazy scenes fetch nothing (scene.json, layers, depth) until they come near the viewport.
+    this._lazy?.disconnect();
+    this._lazy = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      this._lazy.disconnect();
+      this._lazy = null;
+      if (this.isConnected) this._mount();
+    }, { rootMargin: "300px 0px" });
+    this._lazy.observe(this);
   }
 
   disconnectedCallback() {
+    this._lazy?.disconnect();
+    this._lazy = null;
     this._teardown();
   }
 
@@ -399,6 +420,7 @@ export class ParallaxScene extends Base {
     if (scene.poster && !this.children.length) {
       ({ img: poster } = pictureFor(scene.poster, base, alt || ""));
       poster.className = "poster";
+      if (this.getAttribute("fit") === "cover") poster.style.objectPosition = safeCenter(scene).map((v) => `${v * 100}%`).join(" ");
       const lqip = scene.poster.lqip;
       if (typeof lqip === "string" && /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(lqip)) {
         poster.style.background = `center / cover url("${lqip}")`;
@@ -456,11 +478,16 @@ export class ParallaxScene extends Base {
     const r = this.getBoundingClientRect();
     const ar = this._scene.width / this._scene.height;
     let w = r.width, h = r.width / ar;
-    if (this.getAttribute("fit") === "cover" && h < r.height) {
+    const cover = this.getAttribute("fit") === "cover";
+    if (cover && h < r.height) {
       h = r.height;
       w = h * ar;
     }
-    Object.assign(this._stage.style, { width: `${w}px`, height: `${h}px` });
+    // Cover crops: keep the scene's safe area (subject, copy space) as central as the crop allows.
+    const [cx, cy] = cover ? safeCenter(this._scene) : [0.5, 0.5];
+    const left = Math.min(0, Math.max(r.width - w, r.width / 2 - cx * w));
+    const top = Math.min(0, Math.max(r.height - h, r.height / 2 - cy * h));
+    Object.assign(this._stage.style, { width: `${w}px`, height: `${h}px`, left: `${left}px`, top: `${top}px`, transform: "none" });
     this._renderer?.resize();
   }
 

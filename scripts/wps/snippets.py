@@ -43,8 +43,13 @@ def poster_img(scene: dict, url_dir: str, jsx: bool) -> str:
     srcset = ", ".join(f"{url_dir}/{s['url']} {s['w']}w" for s in webp)
     pri = 'fetchPriority="high"' if jsx else 'fetchpriority="high"'
     close = " />" if jsx else ">"
+    style = ""
+    if scene.get("safe"):  # the cover-cropped poster keeps the same area in view as the live scene
+        x, y, w, h = scene["safe"]
+        pos = f"{(x + w / 2) * 100:.0f}% {(y + h / 2) * 100:.0f}%"
+        style = f' style={{{{ objectPosition: "{pos}" }}}}' if jsx else f' style="object-position: {pos}"'
     return (f'<img src="{url_dir}/{webp[-1]["url"]}" srcSet="{srcset}" sizes="100vw" alt="" {pri}'
-            f' width="{scene["width"]}" height="{scene["height"]}"{close}').replace("srcSet", "srcSet" if jsx else "srcset")
+            f' width="{scene["width"]}" height="{scene["height"]}"{style}{close}').replace("srcSet", "srcSet" if jsx else "srcset")
 
 
 def floating_snippet(scene: dict, url_dir: str) -> str:
@@ -75,7 +80,10 @@ def write(task_dir: Path, out_dir: Path, runtime_dir: Path | None) -> str:
              f"{scene['width']}x{scene['height']})",
              "- Text and buttons stay HTML on top of the scene; give the scene `alt` only if it carries meaning.",
              "- iOS asks permission for tilt from a tap. A scene behind content rarely gets that tap, so add a small "
-             "control: `import { requestTiltPermission } from \"<runtime>/parallax-scene.js\"` and call it on click.", ""]
+             "control: `import { requestTiltPermission } from \"<runtime>/parallax-scene.js\"` and call it on click.",
+             "- Below the fold: drop `priority` and `fetchpriority`, add `loading=\"lazy\"` (nothing is fetched until "
+             "the scene nears the viewport); for a scroll story use `inputs=\"scroll\"`.",
+             "- Without `fit`, keep the poster child: it holds the scene's aspect ratio before JavaScript runs.", ""]
     if react:
         imp = runtime_import(ctx, runtime_dir, True)
         parts += ["## React / Next.js", "", "```tsx", f'import {{ ParallaxScene }} from "{imp}";', "",
