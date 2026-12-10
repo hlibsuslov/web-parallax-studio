@@ -1,5 +1,7 @@
 # banana3-25d-parallax
 
+**简体中文** | [English](README_en.md)
+
 > **一张静态平面图 → 并行原生 RGBA 拆层 → 60fps 真实 3D 视差短视频（零 AI 变形）**  
 > Turn ONE flat image into a 60fps 2.5D parallax reel using Nano Banana 3 native RGBA layer decomposition.
 
