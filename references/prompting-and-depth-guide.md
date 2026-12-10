@@ -18,7 +18,15 @@
   - `"Preserve the exact original framing, perspective, lighting, brushwork, and exact pixel coordinates—do not crop, zoom, pan, add borders, or shift any element."`
 - **Inpainting Invariants (`L1`, `L2`, `L3`)**: Explicitly name EVERY removed object AND describe what continuous texture fills the hidden region behind it (e.g., `"seamlessly inpainting continuous rippling turquoise creek water all the way to the bottom edge"`).
 
-## 3. Standard `scene_config.json` Template
+## 3. 3D Depth Intensity Presets (`low` / `medium` / `high`, Default: `high`)
+
+| Tier | Python 2.5D Renderer (`scene_config.json`) | CSS/HyperFrames 3D Poster (`DEPTH_PRESETS`) | Optical & Shadow Polish |
+| :--- | :--- | :--- | :--- |
+| **`low`（低）** | `amp_x: 24`, `amp_y: 8`, `dolly_z: 36`, `yaw_deg: -0.9`, `base_zoom: 1.10` | `L1: ±22px`, `L2: ±16px`, `sideRy: -16°`, `explodeZ: ±45px` | `L1 blur: 0.6px`, `shadowShift: ±10px` |
+| **`medium`（中）** | `amp_x: 44`, `amp_y: 14`, `dolly_z: 68`, `yaw_deg: -1.55`, `base_zoom: 1.14` | `L1: ±38px`, `L2: ±26px`, `sideRy: -24°`, `explodeZ: ±76px` | `L1 blur: 1.0px`, `shadowShift: ±19px` |
+| **`high`（高 · 默认）** | `amp_x: 68`, `amp_y: 22`, `dolly_z: 105`, `yaw_deg: -2.2`, `base_zoom: 1.22` | `L1: ±54px`, `L2: ±38px`, `sideRy: -32°`, `explodeZ: ±105px` + Reverse Dolly-Zoom (`L1: 1.28→1.20`, `L2: 1.14→1.26`) | `L1 blur: 1.5px`, `shadowShift: ±28px`, true 3D Z-plate explosion |
+
+## 4. Standard `scene_config.json` Template
 
 ```json
 {

@@ -96,8 +96,12 @@ python "<SKILL_DIR>/scripts/verify_layers.py" --task-dir "<task_dir>"
 
 ### Step 5 — Author `scene_config.json` & Render 60fps 2.5D MP4
 Write `<task_dir>/scene_config.json` configuring:
-- Output resolution (`1080×1920` for `9:16`, `1080×1620` for `2:3`, `1920×1080` for `16:9`, etc.), `fps: 60`, `duration: 8.0` (seamless loop), `focal_length`, `base_zoom` (`1.12–1.15`).
-- Per-layer `file`, `z` (larger Z = farther, slower parallax), `blur_sigma` (subtle `0.6–1.0` on L1 only), and living micro-motion (`bob_x`, `bob_y`, `rot_deg`, `rot_pivot`, `alpha_pulse`).
+- **3D Depth Intensity Preset (`depth_intensity`: `low` / `medium` / `high` — DEFAULT: `high`)**:
+  - **`low`（低 · 克制微动）**：gentle editorial drift (`amp_x: 24`, `dolly_z: 36`, `base_zoom: 1.10`, `L1 blur_sigma: 0.6`, poster side-tilt `-16°`, Z-split `±45px`). Best for grounded portraits with tight framing.
+  - **`medium`（中 · 平衡电影感）**：classic 2.5D depth (`amp_x: 44`, `dolly_z: 68`, `base_zoom: 1.14`, `L1 blur_sigma: 1.0`, poster side-tilt `-24°`, Z-split `±75px`).
+  - **`high`（高 · 默认 · 强立体感）**：dramatic stereoscopic pop (`amp_x: 68`, `dolly_z: 105`, `base_zoom: 1.22`, `L1 blur_sigma: 1.5`, reverse Dolly-Zoom on foreground vs background, deep dynamic cast shadow `±28px`, poster side-tilt `-32°` with true 3D multi-plate Z-explosion `±105px`). Use `high` by default unless the user specifies `low` or `medium` (always ensure sufficient `base_zoom` so zero black edges ever pull into frame).
+- Output resolution (`1080×1920` for `9:16`, `1080×1620` for `2:3`, `1920×1080` for `16:9`, etc.), `fps: 60`, `duration: 8.0` (seamless loop), `focal_length`.
+- Per-layer `file`, `z` (larger Z = farther, slower parallax), `blur_sigma` (optical DOF on L1 only), and living micro-motion (`bob_x`, `bob_y`, `rot_deg`, `rot_pivot`, `alpha_pulse`).
 - Optional atmospheric FX (`embers`, `fairy_motes`, `stars`, `rain`, or `none`).
 
 Run [render_25d_parallax.py](./scripts/render_25d_parallax.py):
