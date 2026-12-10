@@ -6,9 +6,12 @@ are never forgotten or reworded between runs.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
-from .util import ASPECT_RATIOS, IMAGE_SIZES, read_json, write_json
+from PIL import Image
+
+from .util import ASPECT_RATIOS, IMAGE_SIZES, nearest_aspect_ratio, read_json, write_json
 
 PIXEL_LOCK = ("Keep the exact original canvas, framing, perspective, lighting, rendering style and pixel "
               "positions. Do not crop, zoom, pan, re-center, rescale, add borders, or shift any element.")
@@ -21,8 +24,20 @@ COMPLETE_HIDDEN = ("Complete the parts of each element that are hidden behind ne
 KINDS = ("scene", "elements", "turntable", "depth-photo")
 
 
+SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
 class PlanError(ValueError):
     pass
+
+
+def _check_ids(ids: list, what: str) -> None:
+    """Ids become file names: keep them to a safe alphabet and unique."""
+    for i in ids:
+        if not isinstance(i, str) or not SAFE_ID.match(i):
+            raise PlanError(f"{what} id {i!r} must match {SAFE_ID.pattern}")
+    if len(set(ids)) != len(ids):
+        raise PlanError(f"{what} ids must be unique")
 
 
 def style_block(plan: dict) -> str:
@@ -61,20 +76,41 @@ def validate(plan: dict, task_dir: Path) -> None:
             raise PlanError("a scene needs 2..7 layers (plate + 1..6 transparent layers)")
         if layers[0].get("role") != "plate":
             raise PlanError("layers[0] must have role 'plate' (the opaque, inpainted background)")
-        zs = [float(l["z"]) for l in layers]
-        if zs != sorted(zs, reverse=True):
-            raise PlanError("layers must be ordered far to near (z strictly decreasing)")
+        try:
+            zs = [float(l["z"]) for l in layers]
+        except (KeyError, TypeError, ValueError):
+            raise PlanError("every layer needs a numeric z") from None
+        if any(z <= 0 for z in zs) or any(a <= b for a, b in zip(zs, zs[1:])):
+            raise PlanError("layers must be ordered far to near with z > 0 strictly decreasing")
+        _check_ids([l.get("id") for l in layers], "layer")
+        if not all(isinstance(l.get("describe"), str) and l["describe"].strip() for l in layers):
+            raise PlanError("every layer needs a describe: what exactly it holds")
         if not plan.get("source") and not plan.get("brief"):
             raise PlanError("a scene needs a source image or a brief to generate one")
-    if kind == "elements" and not plan.get("elements"):
-        raise PlanError("kind 'elements' needs an elements list")
-    if kind == "turntable" and not (plan.get("views") or {}).get("subject"):
-        raise PlanError("kind 'turntable' needs views.subject")
+    if kind == "elements":
+        if not plan.get("elements"):
+            raise PlanError("kind 'elements' needs an elements list")
+        _check_ids([e.get("id") for e in plan["elements"]], "element")
+        for e in plan["elements"]:
+            if "z" in e and not (isinstance(e["z"], (int, float)) and e["z"] > 0):
+                raise PlanError(f"element {e['id']}: z must be > 0")
+    if kind == "turntable":
+        views = plan.get("views") or {}
+        if not views.get("subject"):
+            raise PlanError("kind 'turntable' needs views.subject")
+        if not 2 <= int(views.get("count", 7)) <= 13:
+            raise PlanError("views.count must be 2..13")
+    if "focus_z" in plan and not (isinstance(plan["focus_z"], (int, float)) and plan["focus_z"] > 0):
+        raise PlanError("focus_z must be > 0")
+    if not SAFE_ID.match(str(plan.get("name", "scene"))):
+        raise PlanError("name must be kebab-case: letters, digits, '-' or '_' (it becomes a folder name)")
     if kind == "depth-photo" and not plan.get("source"):
         raise PlanError("kind 'depth-photo' needs a source image")
+    root = task_dir.resolve()
     for ref in _style_refs(plan):
-        if not (task_dir / ref).is_file():
-            raise PlanError(f"style ref not found in task dir: {ref}")
+        path = (task_dir / ref).resolve()
+        if root not in path.parents or not path.is_file():
+            raise PlanError(f"style ref must be a file inside the task folder: {ref}")
 
 
 def _base_job(plan: dict, **kw) -> dict:
@@ -103,10 +139,10 @@ def decompose_prompt(layers: list[dict]) -> str:
     for i, lay in enumerate(layers):
         if i == 0:
             removed = ", ".join(lay.get("remove", [])) or "every element of the later layers"
-            lines.append(f"Layer 0 - {lay['name']}: opaque background plate showing {lay['describe']}. "
+            lines.append(f"Layer 0 - {lay.get('name', lay['id'])}: opaque background plate showing {lay['describe']}. "
                          f"Remove {removed} and seamlessly inpaint {lay.get('inpaint', 'the hidden areas with continuous surrounding texture')}.")
         else:
-            lines.append(f"Layer {i} - {lay['name']}: only {lay['describe']}, on a transparent background.")
+            lines.append(f"Layer {i} - {lay.get('name', lay['id'])}: only {lay['describe']}, on a transparent background.")
     lines += [f"Layers 1..{len(layers) - 1} are transparent RGBA PNGs of the full canvas, each holding only its "
               "elements at their original position and scale.", COMPLETE_HIDDEN, PIXEL_LOCK, NO_TEXT.replace(
                   "No text", "Do not add text"), "Return the layers in exactly this order."]
@@ -198,6 +234,10 @@ def build(task_dir: Path) -> dict:
     plan = read_json(task_dir / "plan.json")
     validate(plan, task_dir)
     has_source = (task_dir / "original_clean.png").is_file()
+    if has_source and plan["kind"] in ("scene", "depth-photo"):
+        # Layers and depth must come back at the source's proportions, never the plan's default.
+        with Image.open(task_dir / "original_clean.png") as im:
+            plan["aspect_ratio"] = nearest_aspect_ratio(*im.size)
     kind = plan["kind"]
     if kind == "scene":
         jobs = scene_jobs(plan, has_source)

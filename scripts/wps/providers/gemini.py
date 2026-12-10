@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -104,18 +105,27 @@ def _post(url: str, body: dict, headers: dict) -> dict:
         detail = e.read().decode("utf-8", "replace")[:800]
         raise ProviderError(f"HTTP {e.code}: {detail}", status=e.code,
                             retryable=e.code in (500, 502, 503, 504), quota=e.code == 429) from None
-    except (urllib.error.URLError, TimeoutError) as e:
+    except TimeoutError:
+        # The request may still complete and bill server-side: do not repeat it automatically.
+        raise ProviderError(f"timed out after {TIMEOUT_S} s; rerun this job if it did not appear") from None
+    except urllib.error.URLError as e:
         raise ProviderError(f"network: {e}", retryable=True) from None
 
 
 def _with_retries(call, attempts: int = 3):
+    rate_waited = False
     for i in range(attempts):
         try:
             return call()
         except ProviderError as e:
+            if e.quota and not rate_waited:
+                rate_waited = True  # a per-minute limit clears; a daily quota fails again and stops the run
+                time.sleep(60)
+                continue
             if not e.retryable or i == attempts - 1:
                 raise
             time.sleep(10 * (i + 1))
+    return call()
 
 
 def run_interactions(job: dict, task_dir: Path) -> dict:
@@ -172,6 +182,8 @@ def _gcloud() -> str:
 
 
 def _gcs_download(uri: str) -> bytes:
+    if not re.fullmatch(r"gs://[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+", uri):
+        raise ProviderError(f"refusing unexpected file URI from the response: {uri[:120]}")
     r = subprocess.run([_gcloud(), "storage", "cat", uri], capture_output=True, timeout=300)
     if r.returncode != 0:
         raise ProviderError(f"Cannot read {uri}: {r.stderr.decode(errors='replace')[:300]}")

@@ -66,7 +66,8 @@ Written by the agent into the task folder; `wps.py plan` validates it and turns 
   without it the element is a loose asset (icons, cards, buttons).
 - `vector`: `auto` (trace when flat and faithful), `svg` (always trace), `raster`.
 - `aspect_ratio` and `image_size` per element override the plan's.
-- `canvas_ratio`: width/height of the overlay area on the page.
+- `canvas_ratio`: width/height of the overlay area on the page. Match the real slot (a 1200x560 band is
+  2.14), or give the scene `fit="cover"`; otherwise placed elements near the edges are cropped.
 
 ## turntable
 

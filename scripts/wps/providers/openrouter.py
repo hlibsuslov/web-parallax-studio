@@ -18,6 +18,7 @@ from .gemini import ProviderError, _mime, _with_retries
 URL = "https://openrouter.ai/api/v1/chat/completions"
 MODEL = os.environ.get("WPS_OPENROUTER_MODEL", "google/gemini-nano-banana-3")
 TIMEOUT_S = 900
+MAX_IMAGE_BYTES = 64 * 1024 * 1024
 
 
 def api_key() -> str | None:
@@ -53,9 +54,12 @@ def parse_images(resp: dict) -> list[tuple[str, bytes]]:
             if url.startswith("data:"):
                 head, data = url.split(",", 1)
                 out.append((head[5:].split(";")[0], base64.b64decode(data)))
-            elif url.startswith("http"):
+            elif url.startswith("https://"):
                 with urllib.request.urlopen(url, timeout=120) as r:
-                    out.append((r.headers.get_content_type(), r.read()))
+                    data = r.read(MAX_IMAGE_BYTES + 1)
+                if len(data) > MAX_IMAGE_BYTES:
+                    raise ProviderError("image download exceeds 64 MB")
+                out.append((r.headers.get_content_type(), data))
     return out
 
 
@@ -76,7 +80,9 @@ def run(job: dict, task_dir: Path) -> tuple[list[tuple[str, bytes]], dict]:
             detail = e.read().decode("utf-8", "replace")[:800]
             raise ProviderError(f"HTTP {e.code}: {detail}", status=e.code, retryable=e.code in (500, 502, 503, 504),
                                 quota=e.code in (402, 429)) from None
-        except (urllib.error.URLError, TimeoutError) as e:
+        except TimeoutError:
+            raise ProviderError(f"timed out after {TIMEOUT_S} s; rerun this job if it did not appear") from None
+        except urllib.error.URLError as e:
             raise ProviderError(f"network: {e}", retryable=True) from None
 
     resp = _with_retries(call)

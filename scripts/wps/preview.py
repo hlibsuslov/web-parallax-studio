@@ -48,6 +48,8 @@ def sections_for(scene: dict, rel: str) -> list[str]:
         return f'<section><h2>{title}</h2><parallax-scene{c} src="{rel}" {attrs}></parallax-scene></section>'
 
     mode = scene["mode"]
+    if mode == "depth" and not scene.get("layers"):
+        return [sec("Depth photo: pointer", 'inputs="pointer" priority'), sec("Scroll", 'inputs="scroll" strength="0.03"')]
     if mode == "frames":
         return [sec("Turntable: the object turns towards the pointer", 'inputs="pointer drag" pointer-scope="element"', "card")]
     if scene.get("overlay"):
@@ -68,6 +70,13 @@ def write(task_dir: Path) -> dict:
     plan = read_json(task_dir / "plan.json")
     web = task_dir / "web"
     scene_dir = web / plan.get("name", "scene")
+    last = web / "last_export.json"
+    if last.is_file():
+        exported = Path(read_json(last)["out_dir"])
+        if exported.resolve() != scene_dir.resolve():
+            # Exported into the project (--dest): mirror it here so one folder serves the preview.
+            shutil.rmtree(scene_dir, ignore_errors=True)
+            shutil.copytree(exported, scene_dir)
     scene = read_json(scene_dir / "scene.json")
     shutil.copy2(RUNTIME_DIR / "parallax-scene.js", web / "parallax-scene.js")
     rel = os.path.relpath(scene_dir / "scene.json", web).replace("\\", "/")

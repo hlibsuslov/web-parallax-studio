@@ -9,6 +9,7 @@ const clamp = (v, lo = -1, hi = 1) => Math.max(lo, Math.min(hi, v));
 const CSS = `
 :host { display: block; position: relative; overflow: hidden; contain: layout paint; isolation: isolate; }
 .stage { position: absolute; left: 50%; top: 50%; transform-style: preserve-3d; }
+.mount { position: absolute; inset: 0; transform-style: preserve-3d; }
 .plane { position: absolute; inset: 0; will-change: transform; backface-visibility: hidden; }
 .plane picture, .plane img, .plane svg-img { position: absolute; display: block; }
 .plane img { width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
@@ -106,6 +107,7 @@ export async function requestTiltPermission() {
 
 function layerRenderer(host, scene, base) {
   const stage = host._stage;
+  const root = host._mountRoot;
   const strength = host._num("strength", 0.03);
   const zs = scene.layers.map((l) => l.z);
   const focusZ = scene.focusZ ?? zs[Math.floor(zs.length / 2)];
@@ -118,7 +120,7 @@ function layerRenderer(host, scene, base) {
     Object.assign(pic.style, { left: `${bx * 100}%`, top: `${by * 100}%`, width: `${bw * 100}%`, height: `${bh * 100}%` });
     if (layer.blur) plane.style.filter = `blur(${layer.blur}px)`;
     plane.append(pic);
-    stage.append(plane);
+    root.append(plane);
     // Positive = nearer than the focus plane (follows the pointer); negative = behind it.
     const factor = focusZ / layer.z - 1;
     const touches = bx <= 0.002 || by <= 0.002 || bx + bw >= 0.998 || by + bh >= 0.998;
@@ -186,15 +188,21 @@ function loadImage(src) {
 }
 
 async function depthRenderer(host, scene, base, colorSrcset = scene.poster.srcset) {
+  const root = host._mountRoot; // captured now: a remount during the awaits leaves this one detached
   const strength = host._num("strength", 0.03) * 1.4;
   const w = host.getBoundingClientRect().width * devicePixelRatio;
   const colorSet = colorSrcset.webp;
   const best = colorSet.find((s) => s.w >= w) || colorSet.at(-1);
   const [color, depth] = await Promise.all([loadImage(new URL(best.url, base).href), loadImage(new URL(scene.depth.map, base).href)]);
   const canvas = document.createElement("canvas");
-  host._stage.append(canvas);
+  root.append(canvas);
   const gl = canvas.getContext("webgl", { premultipliedAlpha: false, antialias: false });
   if (!gl) throw new Error("WebGL unavailable");
+  canvas.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();
+    host._showFallback();
+  });
+  canvas.addEventListener("webglcontextrestored", () => host._mount());
   const sh = (type, src) => {
     const s = gl.createShader(type);
     gl.shaderSource(s, src);
@@ -236,6 +244,9 @@ async function depthRenderer(host, scene, base, colorSrcset = scene.poster.srcse
     strength,
     focus,
     zoom: 1 + strength * 2.2,
+    dispose() {
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    },
     resize() {
       const r = host._stage.getBoundingClientRect();
       canvas.width = Math.round(r.width * devicePixelRatio);
@@ -250,6 +261,7 @@ async function depthRenderer(host, scene, base, colorSrcset = scene.poster.srcse
 // Hybrid: the connected surface renders through the depth map; detached layers (birds, clouds, props)
 // float above as cards, displaced by the same law as the depth surface at their nearness.
 async function hybridRenderer(host, scene, base) {
+  const root = host._mountRoot;
   const surface = await depthRenderer(host, scene, base, scene.hybrid.base.srcset);
   const { strength, focus, zoom } = surface;
   const cards = scene.hybrid.overlays.map((layer, i) => {
@@ -259,10 +271,11 @@ async function hybridRenderer(host, scene, base) {
     const [bx, by, bw, bh] = layer.box;
     Object.assign(pic.style, { left: `${bx * 100}%`, top: `${by * 100}%`, width: `${bw * 100}%`, height: `${bh * 100}%` });
     plane.append(pic);
-    host._stage.append(plane);
+    root.append(plane);
     return { plane, img, bw, k: (layer.near - focus) * zoom * 100, motion: layer.motion, phase: i * 1.7 };
   });
   return {
+    dispose: () => surface.dispose(),
     ready: Promise.all(cards.map((c) => c.img.decode().catch(() => {}))),
     animated: cards.some((c) => c.motion),
     resize() {
@@ -288,6 +301,7 @@ async function hybridRenderer(host, scene, base) {
 
 function framesRenderer(host, scene, base) {
   const stage = host._stage;
+  const root = host._mountRoot;
   const frames = scene.frames.map((f) => {
     const plane = document.createElement("div");
     plane.className = "plane";
@@ -295,7 +309,7 @@ function framesRenderer(host, scene, base) {
     Object.assign(pic.style, { left: 0, top: 0, width: "100%", height: "100%" });
     plane.style.visibility = "hidden";
     plane.append(pic);
-    stage.append(plane);
+    root.append(plane);
     return { plane, img };
   });
   let shown = -1;
@@ -360,24 +374,52 @@ export class ParallaxScene extends Base {
   }
 
   _teardown() {
+    this._token = null; // any mount still awaiting sees it is stale and stops
     cancelAnimationFrame(this._raf);
     this._raf = 0;
     this._input?.dispose();
     this._io?.disconnect();
     this._ro?.disconnect();
     this._reduce.removeEventListener("change", this._onReduce);
+    if (this._onTap) this.removeEventListener("click", this._onTap);
+    this._renderer?.dispose?.();
     this._stage.replaceChildren();
     this._root.querySelector(".poster")?.remove();
+    this.removeAttribute("data-live");
     this._renderer = null;
   }
 
+  /** WebGL lost or renderer failed: show the poster (or the slotted fallback) again. */
+  _showFallback() {
+    this.removeAttribute("data-live");
+    this._root.querySelector(".poster")?.classList.remove("hidden");
+  }
+
   async _mount() {
+    try {
+      await this._mountOnce();
+    } catch (err) {
+      console.warn("[parallax-scene]", err);
+      this._showFallback();
+    }
+  }
+
+  async _mountOnce() {
     this._teardown();
     const token = (this._token = Symbol());
+    const live = () => token === this._token && this.isConnected;
+    this._mountRoot = document.createElement("div");
+    this._mountRoot.className = "mount";
+    this._stage.append(this._mountRoot);
     const src = this.getAttribute("src");
     const base = new URL(src || ".", location.href);
-    const scene = this._sceneObj || (await (await fetch(base)).json());
-    if (token !== this._token) return;
+    let scene = this._sceneObj;
+    if (!scene) {
+      const res = await fetch(base);
+      if (!res.ok) throw new Error(`scene ${base} answered ${res.status}`);
+      scene = await res.json();
+    }
+    if (!live()) return;
     this._scene = scene;
 
     const alt = this.getAttribute("alt");
@@ -393,7 +435,10 @@ export class ParallaxScene extends Base {
     if (scene.poster && !this.children.length) {
       ({ img: poster } = pictureFor(scene.poster, base, alt || ""));
       poster.className = "poster";
-      if (scene.poster.lqip) poster.style.background = `center / cover url("${scene.poster.lqip}")`;
+      const lqip = scene.poster.lqip;
+      if (typeof lqip === "string" && /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(lqip)) {
+        poster.style.background = `center / cover url("${lqip}")`;
+      }
       poster.loading = this.getAttribute("loading") || "eager";
       poster.fetchPriority = this.hasAttribute("priority") ? "high" : "auto";
       this._root.append(poster);
@@ -410,7 +455,10 @@ export class ParallaxScene extends Base {
       console.warn("[parallax-scene] falling back to the poster:", err);
       return;
     }
-    if (token !== this._token) return;
+    if (!live()) {
+      this._renderer?.dispose?.();
+      return;
+    }
 
     const inputs = new Set((this.getAttribute("inputs") || "pointer tilt").split(/\s+/).filter(Boolean));
     this._input = new Input(this, inputs);
@@ -425,11 +473,12 @@ export class ParallaxScene extends Base {
     this._onReduce = () => this._wake();
     this._reduce.addEventListener("change", this._onReduce);
     if (inputs.has("tilt") && typeof globalThis.DeviceOrientationEvent?.requestPermission === "function") {
-      this.addEventListener("click", () => requestTiltPermission(), { once: true });
+      this._onTap = () => requestTiltPermission();
+      this.addEventListener("click", this._onTap, { once: true });
     }
     this._layout();
     await this._renderer.ready;
-    if (token !== this._token) return;
+    if (!live()) return;
     this._renderer.render(this._cur, this._reduce.matches ? null : 0);
     poster?.classList.add("hidden");
     this.setAttribute("data-live", "");

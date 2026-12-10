@@ -125,7 +125,7 @@ def export_scene(task_dir: Path, plan: dict, out: Path, depth_source: str) -> di
 
     scene = {
         "version": SCENE_VERSION, "mode": mode, "width": W, "height": H,
-        "focusZ": plan.get("focus_z") or float(plan["layers"][len(plan["layers"]) // 2]["z"]),
+        "focusZ": float(plan["focus_z"]) if plan.get("focus_z") is not None else float(plan["layers"][len(plan["layers"]) // 2]["z"]),
         "poster": _poster(composite(layers), out, W),
         "layers": entries,
         "depth": {"map": "depth.png", "convention": "white-near", "source": "model" if has_model else "layers"},
@@ -193,13 +193,16 @@ def export_elements(task_dir: Path, plan: dict, out: Path) -> dict:
 def normalise_views(views: list[np.ndarray]) -> list[np.ndarray]:
     """Same object height and centre in every frame, so swapping frames never jumps."""
     boxes = [imaging.alpha_bbox(v, pad=0) for v in views]
+    if any(b is None for b in boxes):
+        raise SystemExit("a turntable view is empty; regenerate it before export")
     heights = [b[3] - b[1] for b in boxes]
     target_h = float(np.median(heights))
     side = max(views[0].shape[:2])
     out = []
     for v, b in zip(views, boxes):
         crop = v[b[1]:b[3], b[0]:b[2]]
-        s = target_h / (b[3] - b[1])
+        # Same height everywhere, but never larger than the frame (a wide view would overflow it).
+        s = min(target_h / (b[3] - b[1]), side / (b[2] - b[0]), side / (b[3] - b[1]))
         size = (max(1, round(crop.shape[1] * s)), max(1, round(crop.shape[0] * s)))
         crop = imaging.resize_to(crop, size)
         canvas = np.zeros((side, side, 4), np.float32)
@@ -235,6 +238,33 @@ def export_depth_photo(task_dir: Path, out: Path) -> dict:
     return {"scene": str(out / "scene.json")}
 
 
+def _referenced_files(node) -> set[str]:
+    if isinstance(node, dict):
+        return set().union(*(_referenced_files(v) for v in node.values())) if node else set()
+    if isinstance(node, list):
+        return set().union(*(_referenced_files(v) for v in node)) if node else set()
+    if isinstance(node, str) and "/" not in node and "\\" not in node and "." in node:
+        return {node}
+    return set()
+
+
+def clear_previous_export(out: Path) -> None:
+    """Remove only files a previous export listed in its scene.json. A non-empty folder without one is
+    not ours (for example the project's public/ root): refuse rather than delete anything in it."""
+    if not out.exists():
+        return
+    scene_file = out / "scene.json"
+    if not scene_file.is_file():
+        if any(out.iterdir()):
+            raise SystemExit(f"--dest {out} is not empty and holds no scene.json; give the scene its own folder")
+        return
+    for name in _referenced_files(read_json(scene_file)):
+        f = out / name
+        if f.is_file() and f.suffix in (".avif", ".webp", ".svg", ".png"):
+            f.unlink()
+    scene_file.unlink()
+
+
 def copy_runtime(dest: Path, react: bool) -> list[str]:
     dest.mkdir(parents=True, exist_ok=True)
     names = ["parallax-scene.js", "parallax-scene.d.ts"] + (["ParallaxScene.tsx"] if react else [])
@@ -247,10 +277,7 @@ def export(task_dir: Path, dest: Path | None, depth_source: str = "model", runti
            react: bool = False) -> dict:
     plan = read_json(task_dir / "plan.json")
     out = Path(dest) if dest else task_dir / "web" / plan.get("name", "scene")
-    if out.exists():
-        for f in out.iterdir():
-            if f.is_file() and f.suffix in (".avif", ".webp", ".svg", ".png", ".json"):
-                f.unlink()
+    clear_previous_export(out)
     out.mkdir(parents=True, exist_ok=True)
     kind = plan["kind"]
     if kind == "scene":
@@ -262,6 +289,7 @@ def export(task_dir: Path, dest: Path | None, depth_source: str = "model", runti
     else:
         res = export_depth_photo(task_dir, out)
     res["out_dir"] = str(out)
+    write_json(task_dir / "web" / "last_export.json", {"out_dir": str(out.resolve())})
     res["total_kb"] = round(sum(f.stat().st_size for f in out.iterdir() if f.is_file()) / 1024)
     if runtime_dest:
         res["runtime"] = copy_runtime(Path(runtime_dest), react)

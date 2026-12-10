@@ -61,9 +61,12 @@ def posterize(arr: np.ndarray, coverage: float = 0.995, smooth: int = 5, min_sha
         if all(np.linalg.norm(c - a) >= merge_dist for a in centres):
             centres.append(c)
     centres = np.array(centres, np.float32)
-    flat = px[opaque].astype(np.float32)
+    # Nearest centre per 16-level bin (4096 entries), then one lookup per pixel: memory stays O(pixels).
+    bins = np.stack(np.meshgrid(np.arange(16), np.arange(16), np.arange(16), indexing="ij"), -1).reshape(-1, 3)
+    bin_rgb = bins.astype(np.float32) * 16 + 8
+    lut = np.argmin(((bin_rgb[:, None, :] - centres[None]) ** 2).sum(axis=2), axis=1).astype(np.int32)
     labels = np.full(arr.shape[:2], len(centres), np.int32)
-    labels[opaque] = np.argmin(((flat[:, None, :] - centres[None]) ** 2).sum(axis=2), axis=1)
+    labels[opaque] = lut[keys[opaque]]
     # Mode filter on the label map removes speckles and staircase noise along boundaries.
     lab = Image.fromarray(labels.astype(np.uint8), "L").filter(ImageFilter.ModeFilter(smooth))
     labels = np.asarray(lab, np.int32)
@@ -113,11 +116,11 @@ def fidelity(original: np.ndarray, svg: str) -> dict:
 
 
 def minify(svg_path: Path) -> bool:
-    """svgo when Node is around; the SVG is already compact without it."""
-    npx = shutil.which("npx") or shutil.which("npx.cmd")
-    if not npx:
+    """svgo when it is already installed (never downloaded on the fly); the SVG is compact without it."""
+    svgo = shutil.which("svgo") or shutil.which("svgo.cmd")
+    if not svgo:
         return False
-    r = subprocess.run([npx, "--yes", "svgo@4", "--multipass", "-i", str(svg_path), "-o", str(svg_path)],
+    r = subprocess.run([svgo, "--multipass", "-i", str(svg_path), "-o", str(svg_path)],
                        capture_output=True, text=True, timeout=180)
     return r.returncode == 0
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -45,6 +46,8 @@ def crop_solid_border(im: Image.Image) -> tuple[Image.Image, bool, tuple[int, in
 
 
 def init_task(base_dir: Path, image: Path | None, name: str | None, stamp: str | None) -> dict:
+    if name and not re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", name):
+        raise SystemExit("--name must be kebab-case: letters, digits, '-' or '_'")
     stamp = stamp or datetime.now().strftime("%Y%m%d_%H%M%S")
     folder = f"{stamp}_{name}" if name else stamp
     task_dir = (Path(base_dir).expanduser() / folder).resolve()

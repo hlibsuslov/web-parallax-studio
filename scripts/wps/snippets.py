@@ -77,7 +77,9 @@ def write(task_dir: Path, out_dir: Path, runtime_dir: Path | None) -> str:
     parts = [f"# Integrating `{out_dir.name}`", "",
              f"- Scene: `{url}` ({scene['mode']}{', overlay' if scene.get('overlay') else ''}, "
              f"{scene['width']}x{scene['height']})",
-             "- Text and buttons stay HTML on top of the scene; give the scene `alt` only if it carries meaning.", ""]
+             "- Text and buttons stay HTML on top of the scene; give the scene `alt` only if it carries meaning.",
+             "- iOS asks permission for tilt from a tap. A scene behind content rarely gets that tap, so add a small "
+             "control: `import { requestTiltPermission } from \"<runtime>/parallax-scene.js\"` and call it on click.", ""]
     if react:
         imp = runtime_import(ctx, runtime_dir, True)
         parts += ["## React / Next.js", "", "```tsx", f'import {{ ParallaxScene }} from "{imp}";', "",

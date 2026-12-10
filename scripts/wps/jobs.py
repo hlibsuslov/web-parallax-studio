@@ -60,7 +60,11 @@ def normalize(job: dict, img: Image.Image, task_dir: Path, out_rel: str) -> dict
         grey = arr[..., :3].mean(axis=2, keepdims=True)
         arr = np.dstack([grey, grey, grey, np.ones_like(grey)])
     arr = imaging.clean_trace_alpha(arr)
-    save_rgba(arr, task_dir / out_rel)
+    target = (task_dir / out_rel).resolve()
+    if task_dir.resolve() not in target.parents:
+        return {"ok": False, "error": f"output path escapes the task folder: {out_rel}"}
+    save_rgba(arr, target)
+    (target.parent / "_raw" / target.name).unlink(missing_ok=True)  # a new layer replaces the stabilize backup
     return {"ok": True, "notes": notes}
 
 
@@ -110,12 +114,14 @@ def select(jobs: list[dict], provider: str, only: set[str] | None) -> list[dict]
     chosen = []
     api_route = "decompose" in caps
     for j in jobs:
-        if only and j["id"] not in only:
+        explicit = bool(only) and j["id"] in only
+        if only and not explicit:
             continue
-        if j.get("route") == ("per-layer" if api_route else "api"):
+        if not explicit and j.get("route") == ("per-layer" if api_route else "api"):
             continue
         if j["kind"] not in caps:
-            j["status"], j["error"] = "skipped", f"{provider} cannot do '{j['kind']}' with quality; use another route"
+            if j["status"] != "done":
+                j["status"], j["error"] = "skipped", f"{provider} cannot do '{j['kind']}' with quality; use another route"
             continue
         chosen.append(j)
     return chosen

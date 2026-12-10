@@ -92,8 +92,8 @@ def run_agy(job: dict, task_dir: Path) -> list[Path]:
     exe = find_agy()
     if not exe:
         raise ProviderError("Antigravity CLI `agy` not found.")
-    out_dir = task_dir / "_agy_out"
-    out_dir.mkdir(exist_ok=True)
+    out_dir = task_dir / "_agy_out" / job["id"]  # per job: parallel jobs never see each other's files
+    out_dir.mkdir(parents=True, exist_ok=True)
     out_name = Path(job["outputs"][0]).name
     prompt = brief(job, out_name) + (
         f"\nAfter generating, copy the image file into this folder: {out_dir}"

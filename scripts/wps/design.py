@@ -35,7 +35,7 @@ def walk(root: Path, exts: set[str], limit: int = 4000):
             continue
         for p in entries:
             if p.is_dir():
-                if p.name not in SKIP_DIRS and not p.name.startswith("."):
+                if p.name not in SKIP_DIRS and not p.name.startswith(".") and not p.is_symlink():
                     stack.append(p)
             elif p.suffix.lower() in exts:
                 yield p
@@ -217,6 +217,19 @@ def font_imports(root: Path) -> list[str]:
     return sorted(fonts)
 
 
+def shadcn_summary(path: Path) -> dict | None:
+    """Style facts only; registries can carry auth headers and must not be copied."""
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    tw = data.get("tailwind") or {}
+    return {"style": data.get("style"), "baseColor": tw.get("baseColor"), "cssVariables": tw.get("cssVariables"),
+            "css": tw.get("css"), "iconLibrary": data.get("iconLibrary")}
+
+
 def project_profile(root: Path) -> dict:
     pkg_path = root / "package.json"
     deps: dict = {}
@@ -235,7 +248,7 @@ def project_profile(root: Path) -> dict:
         "typescript": (root / "tsconfig.json").is_file(),
         "react": "react" in deps,
         "tailwind": tw_major,
-        "shadcn": json.loads(components.read_text(encoding="utf-8")) if components.is_file() else None,
+        "shadcn": shadcn_summary(components),
         "motion_libs": [m for m in MOTION_LIBS if m in deps],
         "public_dir": public,
         "suggested_asset_dir": f"{public}/parallax",
