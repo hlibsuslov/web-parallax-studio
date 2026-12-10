@@ -104,7 +104,9 @@ def run(job: dict, task_dir: Path) -> tuple[list[tuple[str, bytes]], dict]:
             return parse_json(raw)
         except urllib.error.HTTPError as e:
             detail = e.read(4096).decode("utf-8", "replace")[:800]
-            raise ProviderError(f"HTTP {e.code}: {detail}", status=e.code, retryable=e.code in (500, 502, 503, 504),
+            hint = (" OpenRouter credits do not cover this request: add credits or use another Nano Banana 3 "
+                    "route; prompts.md lets the user finish the remaining jobs by hand." if e.code == 402 else "")
+            raise ProviderError(f"HTTP {e.code}: {detail}{hint}", status=e.code, retryable=e.code in (500, 502, 503, 504),
                                 quota=e.code in (402, 429)) from None
         except TimeoutError:
             raise ProviderError(f"timed out after {TIMEOUT_S} s; rerun this job if it did not appear") from None

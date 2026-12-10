@@ -71,6 +71,33 @@ class ScenePipeline(unittest.TestCase):
         self.assertIn('src="test-hero/scene.json"', html)
         self.assertTrue((Path(pv["preview"]).parent / "parallax-scene.js").is_file())
 
+    def test_tonal_drift_is_recoloured_but_misalignment_is_not(self):
+        import numpy as np
+        from wps.util import load_rgba, save_rgba
+        rng = np.random.default_rng(3)
+        h, w = 240, 320
+        plate = np.dstack([np.full((h, w, 3), 0.5, np.float32), np.ones((h, w), np.float32)])
+        obj = np.zeros((h, w, 4), np.float32)
+        obj[60:180, 80:240, :3] = rng.random((120, 160, 3)) * 0.6 + 0.2   # textured, so edges exist
+        obj[60:180, 80:240, 3] = 1
+        src = plate.copy(); src[obj[..., 3] > 0] = obj[obj[..., 3] > 0]
+        t = self.task
+        save_rgba(src, t / "original_clean.png")
+        (t / "plan.json").write_text(json.dumps({"kind": "scene", "name": "s", "source": "original_clean.png", "layers": [
+            {"id": "L1", "role": "plate", "z": 2000, "describe": "a"}, {"id": "L2", "z": 900, "describe": "b"}]}))
+        save_rgba(plate, t / "layers" / "L1.png")
+        hazeless = obj.copy(); hazeless[..., :3] = np.clip(obj[..., :3] * 0.7, 0, 1)  # same edges, darker
+        save_rgba(hazeless, t / "layers" / "L2.png")
+        self.assertIn("edges are aligned", " ".join(verify.report(t)["issues"]))
+        res = verify.stabilize(t)
+        self.assertIn("re-coloured", res["actions"][1])
+        self.assertTrue(verify.report(t)["ok"])
+        shifted = np.roll(obj, 9, axis=1)
+        save_rgba(shifted, t / "layers" / "L2.png")
+        (t / "layers" / "_raw" / "L2.png").unlink()
+        self.assertIn("drifts from the original", " ".join(verify.report(t)["issues"]))
+        self.assertIn("misaligned", verify.stabilize(t)["actions"][1])
+
     def test_video_config_comes_from_the_scene_layers(self):
         from wps import video
         plan.build(self.task)

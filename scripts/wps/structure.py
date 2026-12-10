@@ -52,7 +52,8 @@ def classify(layers: list[np.ndarray], plan_layers: list[dict], depth: np.ndarra
     before the cliff, clouds before the islands). A layer bordering only the plate falls back to outlines,
     unless the jump to the plate is clear; the plate alone never attaches anything, because models read small
     flying things as background. Without a depth map: outline contact with another layer, or covering the
-    bottom edge (ground). `detached` in the plan overrides the measurement."""
+    bottom edge (ground). `detached` in the plan overrides the measurement; a layer with idle `motion` is
+    detached unless the plan says otherwise."""
     from .verify import topmost_regions
 
     h, w = layers[0].shape[:2]
@@ -81,6 +82,10 @@ def classify(layers: list[np.ndarray], plan_layers: list[dict], depth: np.ndarra
                 attached, basis = False, "depth"
         if "detached" in meta:
             attached, basis = not meta["detached"], "plan"
+        elif meta.get("motion"):
+            # Idle motion is planned for living, free things (birds, lanterns); depth maps read small flying
+            # things as the background behind them, so the plan's intent wins.
+            attached, basis = False, "plan-motion"
         out.append({"id": meta["id"], "contact": round(contact, 3), "ground": round(ground, 3),
                     "depth_step": None if step is None else round(step, 3), "attached": bool(attached),
                     "basis": basis, "override": "detached" in meta})
