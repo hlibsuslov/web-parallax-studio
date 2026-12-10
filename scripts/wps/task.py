@@ -12,7 +12,7 @@ from PIL import Image, ImageOps
 
 from .util import nearest_aspect_ratio, write_json
 
-SUBDIRS = ("layers", "elements", "views", "depth", "refs", "qa", "web")
+SUBDIRS = ("layers", "elements", "depth", "refs", "qa", "web")
 
 
 def crop_solid_border(im: Image.Image) -> tuple[Image.Image, bool, tuple[int, int, int, int]]:

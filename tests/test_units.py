@@ -35,14 +35,6 @@ class Prompts(unittest.TestCase):
             with self.assertRaises(plan.PlanError):
                 plan.validate({**helpers.PLAN, "aspect_ratio": "7:5"}, Path(d))
 
-    def test_turntable_views_depend_on_the_front_view(self):
-        p = {"kind": "turntable", "views": {"subject": "a ceramic mug", "count": 5, "yaw_range": [-40, 40]}}
-        js = plan.turntable_jobs(p)
-        self.assertEqual(js[0]["yaw"], 0)
-        self.assertEqual(sorted(j["yaw"] for j in js), [-40, -20, 0, 20, 40])
-        self.assertTrue(all(j["depends_on"] == [js[0]["id"]] for j in js[1:]))
-        self.assertTrue(all(j["refs"] == [js[0]["outputs"][0]] for j in js[1:]))
-
     def test_style_block_uses_palette(self):
         s = plan.style_block({"style": {"brief": "soft clay 3D", "palette": ["#112233"], "palette_ref": "refs/palette.png"}})
         self.assertIn("#112233", s)

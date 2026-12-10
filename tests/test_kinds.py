@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-import helpers  # noqa: F401
+import helpers
 from wps import export, jobs, plan, task, verify
 
 
@@ -34,7 +34,8 @@ class Kinds(unittest.TestCase):
         self._plan({"kind": "elements", "name": "kit", "canvas_ratio": 16 / 9, "elements": [
             {"id": "sun", "describe": "a flat orange sun disc", "vector": "auto", "z": 1800,
              "place": {"x": 0.7, "y": 0.1, "w": 0.15}, "motion": {"float": 0.01}},
-            {"id": "rock", "describe": "a mossy rock", "vector": "raster", "z": 700}]})
+            {"id": "rock", "describe": "a mossy rock", "vector": "raster", "z": 700,
+             "place": {"x": 0.1, "y": 0.6, "w": 0.2}}]})
         orb(512).save(self.task / "elements" / "sun.png")
         noisy = (np.random.default_rng(0).random((400, 400, 4)) * 255).astype(np.uint8)
         noisy[..., 3] = 0
@@ -45,35 +46,60 @@ class Kinds(unittest.TestCase):
         res = export.export(self.task, None)
         scene = json.loads(Path(res["scene"]).read_text())
         self.assertTrue(scene["overlay"])
-        self.assertEqual([l["id"] for l in scene["layers"]], ["sun"], "only placed elements become layers")
-        sun = scene["layers"][0]
+        self.assertEqual([l["id"] for l in scene["layers"]], ["sun", "rock"], "far to near")
+        self.assertNotIn("assets", scene)
+        sun, rock = scene["layers"]
         self.assertEqual(sun["svg"], "sun.svg")
         self.assertAlmostEqual(sun["box"][3], 0.15 * 16 / 9, places=2)
-        rock = next(a for a in scene["assets"] if a["id"] == "rock")
         self.assertNotIn("svg", rock)
         self.assertEqual((rock["width"], rock["height"]), (216, 216), "trimmed to content + padding")
         guide = Path(res["integration"]).read_text()
         self.assertIn("<FloatingElement depth=", guide)
         self.assertIn("/parallax/kit/scene.json", guide)
-        self.assertIn("`rock` (216x216)", guide)
 
-    def test_turntable_frames_are_normalised(self):
-        self._plan({"kind": "turntable", "name": "mug", "views": {"subject": "a mug", "count": 3, "yaw_range": [-20, 20]}})
-        for i, s in enumerate((0.8, 1.0, 1.2)):
-            orb(400, s).save(self.task / "views" / f"v{i}.png")
-        self.assertTrue(jobs.collect(self.task, "manual")["ok"])
-        self.assertIn("scale", " ".join(verify.report(self.task)["issues"]))
-        res = export.export(self.task, None)
-        scene = json.loads(Path(res["scene"]).read_text())
-        self.assertEqual(scene["mode"], "frames")
-        self.assertEqual([f["yaw"] for f in scene["frames"]], [-20, 0, 20])
-        out = Path(res["out_dir"])
-        heights = []
-        for f in scene["frames"]:
-            a = np.asarray(Image.open(out / f["srcset"]["webp"][-1]["url"]).convert("RGBA"))[..., 3] > 128
-            ys = np.where(a.any(axis=1))[0]
-            heights.append(ys[-1] - ys[0])
-        self.assertLessEqual(max(heights) - min(heights), 3)
+    def test_elements_are_planes_of_one_composition(self):
+        loose = {"kind": "elements", "name": "kit", "elements": [{"id": "icon", "describe": "a flat badge", "z": 900}]}
+        with self.assertRaisesRegex(plan.PlanError, "needs place"):
+            plan.validate(loose, self.task)
+        unplaced_depth = {"kind": "elements", "name": "kit", "elements": [
+            {"id": "icon", "describe": "a flat badge", "place": {"x": 0.1, "y": 0.1, "w": 0.1}}]}
+        with self.assertRaisesRegex(plan.PlanError, "z > 0"):
+            plan.validate(unplaced_depth, self.task)
+
+
+class Turntable(unittest.TestCase):
+    """The removed turntable kind: every entry point explains the migration instead of failing obscurely."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.task = Path(task.init_task(Path(self.tmp.name), None, "mug", "20261210_000004")["task_dir"])
+        (self.task / "plan.json").write_text(json.dumps(
+            {"kind": "turntable", "name": "mug", "views": {"subject": "a mug", "count": 5}}))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_plan_export_and_verify_explain_the_migration(self):
+        for step in (lambda: plan.build(self.task), lambda: verify.report(self.task),
+                     lambda: export.export(self.task, None)):
+            with self.assertRaisesRegex(plan.PlanError, "Migrating from turntable"):
+                step()
+
+    def test_cli_answers_with_json(self):
+        import contextlib
+        import importlib.util
+        import io
+
+        spec = importlib.util.spec_from_file_location("wps_cli", helpers.ROOT / "scripts" / "wps.py")
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["plan", "--task", str(self.task)])
+        self.assertEqual(code, 2)
+        res = json.loads(out.getvalue())
+        self.assertFalse(res["ok"])
+        self.assertIn("turntable", res["error"])
 
 
 if __name__ == "__main__":

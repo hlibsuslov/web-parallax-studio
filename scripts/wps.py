@@ -61,57 +61,62 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--depth-source", choices=["model", "layers"], default="model")
     sub.add_parser("video").add_argument("--config", required=True)
     a = ap.parse_args(argv)
-    task = Path(a.task).resolve() if getattr(a, "task", None) else None
+    from wps.plan import PlanError
+    from wps.providers.gemini import ProviderError
+    from wps.util import UnsafeInput
 
-    if a.cmd == "doctor":
-        from wps import doctor
-        res = doctor.run()
-    elif a.cmd == "init":
-        from wps import task as t
-        res = t.init_task(Path(a.base_dir), Path(a.image) if a.image else None, a.name, a.timestamp)
-    elif a.cmd == "analyze":
-        from wps import design
-        res = design.analyze(Path(a.project), task, a.refs)
-    elif a.cmd == "plan":
-        from wps import plan
-        try:
-            res = plan.build(task)
-        except plan.PlanError as e:
-            emit({"ok": False, "error": str(e)})
-            return 2
-    elif a.cmd == "run":
-        from wps import jobs
-        try:
-            res = jobs.run(task, a.provider, set(a.only.split(",")) if a.only else None, a.force, a.allow_agent_cli)
-        except jobs.ProviderError as e:
-            emit({"ok": False, "error": str(e)})
-            return 2
-    elif a.cmd == "collect":
-        from wps import jobs
-        try:
-            res = jobs.collect(task, a.route)
-        except jobs.ProviderError as e:
-            emit({"ok": False, "error": str(e)})
-            return 2
-    elif a.cmd == "verify":
-        from wps import verify
-        res = verify.report(task)
-    elif a.cmd == "stabilize":
-        from wps import verify
-        res = verify.stabilize(task)
-    elif a.cmd == "export":
-        from wps import export
-        res = export.export(task, Path(a.dest) if a.dest else None, a.depth_source,
-                            Path(a.runtime_dest) if a.runtime_dest else None, a.react)
-    elif a.cmd == "preview":
-        from wps import preview
-        res = preview.write(task)
-    else:
-        from wps import video
-        video.render_from_config(Path(a.config).resolve())
+    try:
+        res = dispatch(a)
+    except (PlanError, ProviderError, UnsafeInput) as e:
+        emit({"ok": False, "error": str(e)})
+        return 2
+    except SystemExit as e:  # refusals raised deep in the pipeline carry their reason as text
+        if isinstance(e.code, int) or e.code is None:
+            raise
+        emit({"ok": False, "error": str(e.code)})
+        return 2
+    if res is None:
         return 0
     emit(res)
     return 0 if res.get("ok", True) else 1
+
+
+def dispatch(a: argparse.Namespace) -> dict | None:
+    task = Path(a.task).resolve() if getattr(a, "task", None) else None
+    if a.cmd == "doctor":
+        from wps import doctor
+        return doctor.run()
+    if a.cmd == "init":
+        from wps import task as t
+        return t.init_task(Path(a.base_dir), Path(a.image) if a.image else None, a.name, a.timestamp)
+    if a.cmd == "analyze":
+        from wps import design
+        return design.analyze(Path(a.project), task, a.refs)
+    if a.cmd == "plan":
+        from wps import plan
+        return plan.build(task)
+    if a.cmd == "run":
+        from wps import jobs
+        return jobs.run(task, a.provider, set(a.only.split(",")) if a.only else None, a.force, a.allow_agent_cli)
+    if a.cmd == "collect":
+        from wps import jobs
+        return jobs.collect(task, a.route)
+    if a.cmd == "verify":
+        from wps import verify
+        return verify.report(task)
+    if a.cmd == "stabilize":
+        from wps import verify
+        return verify.stabilize(task)
+    if a.cmd == "export":
+        from wps import export
+        return export.export(task, Path(a.dest) if a.dest else None, a.depth_source,
+                             Path(a.runtime_dest) if a.runtime_dest else None, a.react)
+    if a.cmd == "preview":
+        from wps import preview
+        return preview.write(task)
+    from wps import video
+    video.render_from_config(Path(a.config).resolve())
+    return None
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 // <parallax-scene> - dependency-free web component for scenes exported by web-parallax-studio.
-// Modes: "layers" (CSS transforms over trimmed RGBA layers), "depth" (WebGL depth-map parallax),
-// "frames" (turntable: the pointer picks a view). Inputs: pointer, tilt (gyroscope), scroll.
+// Modes: "layers" (separate depth planes moved by CSS transforms), "hybrid" (a connected surface through a
+// WebGL depth map, detached planes as cards above it), "depth" (one image and its depth map).
+// Inputs: pointer, tilt (gyroscope), scroll, drag (touch).
 // MIT License. https://github.com/hlibsuslov/web-parallax-studio
 
 const Base = typeof HTMLElement === "undefined" ? class {} : HTMLElement;
@@ -8,8 +9,8 @@ const clamp = (v, lo = -1, hi = 1) => Math.max(lo, Math.min(hi, v));
 
 const CSS = `
 :host { display: block; position: relative; overflow: hidden; contain: layout paint; isolation: isolate; }
-.stage { position: absolute; left: 50%; top: 50%; transform-style: preserve-3d; }
-.mount { position: absolute; inset: 0; transform-style: preserve-3d; }
+.stage { position: absolute; left: 50%; top: 50%; pointer-events: none; }
+.mount { position: absolute; inset: 0; }
 .plane { position: absolute; inset: 0; will-change: transform; backface-visibility: hidden; }
 .plane picture, .plane img, .plane svg-img { position: absolute; display: block; }
 .plane img { width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
@@ -131,8 +132,6 @@ function layerRenderer(host, scene, base) {
     const w = stage.getBoundingClientRect().width;
     for (const p of planes) p.img.sizes = `${Math.ceil(w * p.bw * p.overscan)}px`;
   };
-  const tilt = host._num("tilt3d", 0);
-  const popout = host._num("popout", 60);
   return {
     ready: Promise.all(planes.map((p) => p.img.decode().catch(() => {}))),
     resize: sizes,
@@ -149,11 +148,8 @@ function layerRenderer(host, scene, base) {
           rot = (p.motion.rotate || 0) * Math.sin(w);
         }
         const scale = p.overscan * (1 + dolly * Math.max(0, p.factor) * (s + 1) * 0.5);
-        // With tilt3d the planes also separate in real 3D, so near layers pop out of the card.
-        const tz = tilt ? (p.factor * popout).toFixed(2) : 0;
-        p.plane.style.transform = `translate3d(${tx.toFixed(3)}%, ${ty.toFixed(3)}%, ${tz}px) rotate(${rot.toFixed(3)}deg) scale(${scale.toFixed(4)})`;
+        p.plane.style.transform = `translate3d(${tx.toFixed(3)}%, ${ty.toFixed(3)}%, 0) rotate(${rot.toFixed(3)}deg) scale(${scale.toFixed(4)})`;
       }
-      if (tilt) stage.style.transform = `translate(-50%, -50%) perspective(1200px) rotateX(${(-y * tilt).toFixed(3)}deg) rotateY(${(x * tilt).toFixed(3)}deg)`;
     },
   };
 }
@@ -299,38 +295,6 @@ async function hybridRenderer(host, scene, base) {
   };
 }
 
-function framesRenderer(host, scene, base) {
-  const stage = host._stage;
-  const root = host._mountRoot;
-  const frames = scene.frames.map((f) => {
-    const plane = document.createElement("div");
-    plane.className = "plane";
-    const { pic, img } = pictureFor(f, base);
-    Object.assign(pic.style, { left: 0, top: 0, width: "100%", height: "100%" });
-    plane.style.visibility = "hidden";
-    plane.append(pic);
-    root.append(plane);
-    return { plane, img };
-  });
-  let shown = -1;
-  return {
-    ready: Promise.all(frames.map((f) => f.img.decode().catch(() => {}))),
-    resize() {
-      const w = stage.getBoundingClientRect().width;
-      for (const f of frames) f.img.sizes = `${Math.ceil(w)}px`;
-    },
-    render({ x }) {
-      // Frames are sorted by yaw; negative yaw turns the object to its own left (the viewer's right).
-      // Mapping the pointer this way makes the object turn towards the cursor.
-      const i = Math.round(((1 - x) / 2) * (frames.length - 1));
-      if (i === shown) return;
-      if (shown >= 0) frames[shown].plane.style.visibility = "hidden";
-      frames[i].plane.style.visibility = "visible";
-      shown = i;
-    },
-  };
-}
-
 // ---------- element ----------
 
 export class ParallaxScene extends Base {
@@ -446,11 +410,13 @@ export class ParallaxScene extends Base {
 
     let mode = this.getAttribute("mode") || scene.mode;
     if (mode === "hybrid" && !scene.hybrid) mode = "layers";
+    if (scene.mode === "frames") {
+      throw new Error("turntable (frames) scenes are no longer supported; re-export the object as a layered scene");
+    }
     try {
       this._renderer = mode === "depth" ? await depthRenderer(this, scene, base)
         : mode === "hybrid" ? await hybridRenderer(this, scene, base)
-          : mode === "frames" ? framesRenderer(this, scene, base)
-            : layerRenderer(this, scene, base);
+          : layerRenderer(this, scene, base);
     } catch (err) {
       console.warn("[parallax-scene] falling back to the poster:", err);
       return;

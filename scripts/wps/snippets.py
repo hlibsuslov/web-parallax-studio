@@ -30,8 +30,6 @@ def runtime_import(ctx: dict | None, runtime_dir: Path | None, tsx: bool) -> str
 
 
 def attrs_for(scene: dict) -> str:
-    if scene["mode"] == "frames":
-        return 'inputs="pointer drag" pointer-scope="element"'
     if scene.get("overlay"):
         return 'inputs="pointer tilt" strength="0.04"'
     return 'inputs="pointer tilt" priority'
@@ -53,10 +51,8 @@ def floating_snippet(scene: dict, url_dir: str) -> str:
     """The popular `Floating` / `FloatingElement depth` pattern, for projects that already use it."""
     focus = scene.get("focusZ", 1000)
     rows = []
-    for el in scene.get("assets", []):
-        box = el.get("box")
-        if not box:
-            continue
+    for el in scene["layers"]:
+        box = el["box"]
         depth = round(max(0.2, focus / el["z"]) * 1.5, 2)
         src = el.get("svg") or el["srcset"]["webp"][-1]["url"]
         rows.append(f'  <FloatingElement depth={{{depth}}} className="top-[{box[1] * 100:.1f}%] left-[{box[0] * 100:.1f}%] '
@@ -104,17 +100,6 @@ def write(task_dir: Path, out_dir: Path, runtime_dir: Path | None) -> str:
         parts += ["## Same elements with the `Floating` pattern", "",
                   "For projects that already use the Fancy Components `parallax-floating` (Motion) component:", "",
                   "```tsx", floating_snippet(scene, url_dir), "```", ""]
-        loose = [a for a in scene.get("assets", []) if not a.get("box")]
-        if loose:
-            parts += ["## Unplaced assets", ""]
-            for a in loose:
-                webp = a["srcset"]["webp"]
-                srcset = ", ".join(f"{url_dir}/{s['url']} {s['w']}w" for s in webp)
-                main = a.get("svg") or webp[-1]["url"]
-                parts.append(f"- `{a['id']}` ({a['width']}x{a['height']}): `<img src=\"{url_dir}/{main}\" "
-                             f"srcset=\"{srcset}\" sizes=\"(min-width: 768px) 20vw, 40vw\" alt=\"\" "
-                             f"width=\"{a['width']}\" height=\"{a['height']}\">`")
-            parts.append("")
     path = task_dir / "web" / "INTEGRATION.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(parts), encoding="utf-8")
