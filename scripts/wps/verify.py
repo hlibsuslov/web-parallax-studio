@@ -159,22 +159,18 @@ def elements_report(task_dir: Path, folder: str) -> dict:
             issues.append(f"{f.name}: object touches the image edge (cropped?)")
         recs.append(rec)
         items.append((f.stem, arr))
-    if folder == "views" and len(recs) > 1:
-        heights = [r["bbox"][3] - r["bbox"][1] for r in recs if r["bbox"]]
-        if heights and (max(heights) - min(heights)) / max(heights) > 0.12:
-            issues.append("views differ in object scale by >12%; export normalises it, but check identity")
     sheet = contact_sheet(items, task_dir / "qa" / f"qa_{folder}.png", height=300)
     return {"ok": not issues, "issues": issues, "items": recs, "qa_sheet": sheet}
 
 
 def report(task_dir: Path) -> dict:
-    kind = read_json(task_dir / "plan.json")["kind"]
+    from .plan import kind_of
+
+    kind = kind_of(read_json(task_dir / "plan.json"))
     if kind == "scene":
         res = scene_report(task_dir)
     elif kind == "elements":
         res = elements_report(task_dir, "elements")
-    elif kind == "turntable":
-        res = elements_report(task_dir, "views")
     else:
         res = {"ok": (task_dir / "depth" / "depth_model.png").is_file()}
     write_json(task_dir / "qa" / "verify.json", res)

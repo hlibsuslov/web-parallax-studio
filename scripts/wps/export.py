@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 from . import imaging, structure, vectorize
+from .plan import kind_of
 from .util import composite, load_rgba, read_json, write_json
 
 SCENE_VERSION = 1
@@ -172,59 +173,19 @@ def export_elements(task_dir: Path, plan: dict, out: Path) -> dict:
     for el in plan["elements"]:
         arr = load_rgba(task_dir / "elements" / f"{el['id']}.png")
         asset = _element_asset(arr, out, el["id"], el.get("vector", "auto"))
-        entry = {"id": el["id"], "name": el.get("name", el["id"]), "z": el.get("z", 1000), **asset}
-        if el.get("place"):  # {x, y, w} as fractions of the scene box
-            p = el["place"]
-            entry["box"] = [p["x"], p["y"], p["w"], p["w"] * asset["height"] / asset["width"] * plan.get("canvas_ratio", 16 / 9)]
-        for key in ("motion", "alt"):
-            if el.get(key):
-                entry[key] = el[key]
+        p = el["place"]  # {x, y, w} as fractions of the scene box
+        box = [p["x"], p["y"], p["w"], p["w"] * asset["height"] / asset["width"] * plan.get("canvas_ratio", 16 / 9)]
+        entry = {"id": el["id"], "name": el.get("name", el["id"]), "z": el["z"], "box": box, **asset}
+        if el.get("motion"):
+            entry["motion"] = el["motion"]
         entries.append(entry)
         report.append({"id": el["id"], "svg": asset.get("svg"), "vector": asset.get("vector")})
     scene = {"version": SCENE_VERSION, "mode": "layers", "overlay": True,
              "width": round(1000 * plan.get("canvas_ratio", 16 / 9)), "height": 1000,
              "focusZ": plan.get("focus_z", 1000),
-             "layers": sorted([e for e in entries if "box" in e], key=lambda e: -e["z"]),
-             "assets": entries}
+             "layers": sorted(entries, key=lambda e: -e["z"])}
     write_json(out / "scene.json", scene)
     return {"scene": str(out / "scene.json"), "elements": report}
-
-
-def normalise_views(views: list[np.ndarray]) -> list[np.ndarray]:
-    """Same object height and centre in every frame, so swapping frames never jumps."""
-    boxes = [imaging.alpha_bbox(v, pad=0) for v in views]
-    if any(b is None for b in boxes):
-        raise SystemExit("a turntable view is empty; regenerate it before export")
-    heights = [b[3] - b[1] for b in boxes]
-    target_h = float(np.median(heights))
-    side = max(views[0].shape[:2])
-    out = []
-    for v, b in zip(views, boxes):
-        crop = v[b[1]:b[3], b[0]:b[2]]
-        # Same height everywhere, but never larger than the frame (a wide view would overflow it).
-        s = min(target_h / (b[3] - b[1]), side / (b[2] - b[0]), side / (b[3] - b[1]))
-        size = (max(1, round(crop.shape[1] * s)), max(1, round(crop.shape[0] * s)))
-        crop = imaging.resize_to(crop, size)
-        canvas = np.zeros((side, side, 4), np.float32)
-        y0, x0 = (side - size[1]) // 2, (side - size[0]) // 2
-        canvas[y0:y0 + size[1], x0:x0 + size[0]] = crop[: side - y0, : side - x0]
-        out.append(canvas)
-    return out
-
-
-def export_turntable(task_dir: Path, plan: dict, out: Path) -> dict:
-    jobs = read_json(task_dir / "jobs.json")["jobs"]
-    frames = sorted(((j["yaw"], task_dir / j["outputs"][0]) for j in jobs if "yaw" in j), key=lambda t: t[0])
-    views = normalise_views([load_rgba(p) for _, p in frames])
-    entries = []
-    for k, ((yaw, _), arr) in enumerate(zip(frames, views)):
-        side = arr.shape[1]
-        entries.append({"yaw": yaw, "srcset": encode(imaging.alpha_bleed(arr), out, f"view-{k}",
-                                                     [w for w in (512, 1024) if w < side] + [side])})
-    scene = {"version": SCENE_VERSION, "mode": "frames", "width": views[0].shape[1], "height": views[0].shape[0],
-             "frames": entries}
-    write_json(out / "scene.json", scene)
-    return {"scene": str(out / "scene.json"), "frames": len(entries)}
 
 
 def export_depth_photo(task_dir: Path, out: Path) -> dict:
@@ -276,16 +237,14 @@ def copy_runtime(dest: Path, react: bool) -> list[str]:
 def export(task_dir: Path, dest: Path | None, depth_source: str = "model", runtime_dest: Path | None = None,
            react: bool = False) -> dict:
     plan = read_json(task_dir / "plan.json")
+    kind = kind_of(plan)
     out = Path(dest) if dest else task_dir / "web" / plan.get("name", "scene")
     clear_previous_export(out)
     out.mkdir(parents=True, exist_ok=True)
-    kind = plan["kind"]
     if kind == "scene":
         res = export_scene(task_dir, plan, out, depth_source)
     elif kind == "elements":
         res = export_elements(task_dir, plan, out)
-    elif kind == "turntable":
-        res = export_turntable(task_dir, plan, out)
     else:
         res = export_depth_photo(task_dir, out)
     res["out_dir"] = str(out)

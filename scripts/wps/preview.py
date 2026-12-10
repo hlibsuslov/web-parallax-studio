@@ -54,11 +54,9 @@ def sections_for(scene: dict, rel: str) -> list[str]:
     mode = scene["mode"]
     if mode == "depth" and not scene.get("layers"):
         return [sec("Depth photo: pointer", 'inputs="pointer" priority'), sec("Scroll", 'inputs="scroll" strength="0.03"')]
-    if mode == "frames":
-        return [sec("Turntable: the object turns towards the pointer", 'inputs="pointer drag" pointer-scope="element"', "card")]
     if scene.get("overlay"):
-        return [sec("Floating elements: pointer + tilt", 'inputs="pointer tilt"'),
-                sec("Card: 3D tilt with pop-out", 'inputs="pointer" pointer-scope="element" tilt3d="8"', "card")]
+        return [sec("Elements across depth planes: pointer + tilt", 'inputs="pointer tilt"'),
+                sec("Inside a card: pointer measured on the card", 'inputs="pointer" pointer-scope="element"', "card")]
     why = scene.get("structure", {}).get("why", "")
     out = [sec(f"Recommended: {mode} ({why})", 'inputs="pointer tilt" priority')]
     for m, title in (("hybrid", "Hybrid: depth-map surface + detached cards"), ("depth", "Depth map only"),

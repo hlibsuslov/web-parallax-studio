@@ -24,7 +24,14 @@ NO_TEXT = "No text, letters, logos, UI or watermarks."
 COMPLETE_HIDDEN = ("Complete the parts of each element that are hidden behind nearer elements, so every layer "
                    "is whole when layers later move apart.")
 
-KINDS = ("scene", "elements", "turntable", "depth-photo")
+KINDS = ("scene", "elements", "depth-photo")
+REMOVED_KINDS = {
+    "turntable": ("kind 'turntable' was removed: an object turning towards the cursor is not layered parallax. "
+                  "Keep the object at one stable view and let the planes around it move: make it a layer of a "
+                  "'scene' (from a product photo or a brief), or the focus-depth element of an 'elements' "
+                  "composition with props in front of and behind it. See references/plan-schema.md, "
+                  "'Migrating from turntable'."),
+}
 
 
 from .util import SAFE_ID  # noqa: E402  (shared with providers)
@@ -65,14 +72,22 @@ def _style_refs(plan: dict) -> list[str]:
     return refs[:13]  # leave one slot of the 14-image limit for the source
 
 
+def kind_of(plan: dict) -> str:
+    """The plan's kind, with a migration message for kinds that no longer exist."""
+    kind = plan.get("kind")
+    if kind in REMOVED_KINDS or "views" in plan:
+        raise PlanError(REMOVED_KINDS["turntable"])
+    if kind not in KINDS:
+        raise PlanError(f"kind must be one of {KINDS}")
+    return kind
+
+
 def validate(plan: dict, task_dir: Path) -> None:
     chosen = sorted(MODEL_KEYS & set(plan))
     if chosen:
         raise PlanError(f"{', '.join(chosen)}: the image model is fixed to {MODEL_NAME}; pick an access route with "
                         "`run --provider` or `collect --route`, not a model")
-    kind = plan.get("kind")
-    if kind not in KINDS:
-        raise PlanError(f"kind must be one of {KINDS}")
+    kind = kind_of(plan)
     if plan.get("aspect_ratio", "16:9") not in ASPECT_RATIOS:
         raise PlanError(f"aspect_ratio must be one of {list(ASPECT_RATIOS)}")
     if plan.get("image_size", "2K") not in IMAGE_SIZES:
@@ -99,14 +114,7 @@ def validate(plan: dict, task_dir: Path) -> None:
             raise PlanError("kind 'elements' needs an elements list")
         _check_ids([e.get("id") for e in plan["elements"]], "element")
         for e in plan["elements"]:
-            if "z" in e and not (isinstance(e["z"], (int, float)) and e["z"] > 0):
-                raise PlanError(f"element {e['id']}: z must be > 0")
-    if kind == "turntable":
-        views = plan.get("views") or {}
-        if not views.get("subject"):
-            raise PlanError("kind 'turntable' needs views.subject")
-        if not 2 <= int(views.get("count", 7)) <= 13:
-            raise PlanError("views.count must be 2..13")
+            _check_element(e)
     if "focus_z" in plan and not (isinstance(plan["focus_z"], (int, float)) and plan["focus_z"] > 0):
         raise PlanError("focus_z must be > 0")
     if not SAFE_ID.match(str(plan.get("name", "scene"))):
@@ -118,6 +126,18 @@ def validate(plan: dict, task_dir: Path) -> None:
         path = (task_dir / ref).resolve()
         if root not in path.parents or not path.is_file():
             raise PlanError(f"style ref must be a file inside the task folder: {ref}")
+
+
+def _check_element(e: dict) -> None:
+    """An element is one plane of a layered composition: it needs a depth and a place in the scene."""
+    if not (isinstance(e.get("z"), (int, float)) and not isinstance(e["z"], bool) and e["z"] > 0):
+        raise PlanError(f"element {e['id']}: needs a numeric z > 0 (its depth plane)")
+    place = e.get("place")
+    if not isinstance(place, dict) or not all(isinstance(place.get(k), (int, float)) for k in ("x", "y", "w")):
+        raise PlanError(f"element {e['id']}: needs place {{x, y, w}} (fractions of the scene box). Elements are "
+                        "planes of one composition; loose icons or stickers are outside this skill")
+    if not 0 < place["w"] <= 1 or not -0.5 <= place["x"] <= 1 or not -0.5 <= place["y"] <= 1:
+        raise PlanError(f"element {e['id']}: place.w must be in (0, 1] and x, y within the scene")
 
 
 def _base_job(plan: dict, **kw) -> dict:
@@ -212,31 +232,6 @@ def element_jobs(plan: dict) -> list[dict]:
                       outputs=[f"elements/{el['id']}.png"]) for el in plan["elements"]]
 
 
-def turntable_jobs(plan: dict) -> list[dict]:
-    v = plan["views"]
-    count = int(v.get("count", 7))
-    lo, hi = v.get("yaw_range", [-30, 30])
-    angles = [round(lo + (hi - lo) * i / (count - 1)) for i in range(count)] if count > 1 else [0]
-    center = min(range(count), key=lambda i: abs(angles[i]))
-    base = {"id": "subject", "describe": v["subject"]}
-    jobs = [_base_job(plan, id=f"view-{center}", kind="element", prompt=element_prompt(plan, base) +
-                      " Front view, camera at eye level.", refs=_style_refs(plan), background="transparent",
-                      aspect_ratio=v.get("aspect_ratio", "1:1"), outputs=[f"views/v{center}.png"], yaw=angles[center])]
-    for i, deg in enumerate(angles):
-        if i == center:
-            continue
-        side = "to its left" if deg < 0 else "to its right"
-        prompt = " ".join([
-            f"The same object as in the attached image: identical design, materials, colors and proportions,",
-            f"rotated {abs(deg)} degrees around its vertical axis {side}.",
-            "Same camera distance, height, framing, lighting and scale; the object stays centered.",
-            TRANSPARENT, NO_TEXT])
-        jobs.append(_base_job(plan, id=f"view-{i}", kind="element", prompt=prompt, refs=[f"views/v{center}.png"],
-                              background="transparent", aspect_ratio=v.get("aspect_ratio", "1:1"),
-                              outputs=[f"views/v{i}.png"], depends_on=[f"view-{center}"], yaw=deg))
-    return jobs
-
-
 def build(task_dir: Path) -> dict:
     plan = read_json(task_dir / "plan.json")
     validate(plan, task_dir)
@@ -250,8 +245,6 @@ def build(task_dir: Path) -> dict:
         jobs = scene_jobs(plan, has_source)
     elif kind == "elements":
         jobs = element_jobs(plan)
-    elif kind == "turntable":
-        jobs = turntable_jobs(plan)
     else:
         jobs = [depth_job(plan, [])]
     write_json(task_dir / "jobs.json", {"kind": kind, "jobs": jobs})
